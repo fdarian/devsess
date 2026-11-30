@@ -203,12 +203,10 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 			params: {
 				runId: requestId(),
 				projectName,
-				presetName: resolved.presetName,
 				canonicalCwd: resolved.invocation.canonicalCwd,
 				invocationCwd: resolved.invocation.invocationCwd,
 				configSnapshot: {
 					projectName,
-					presetName: resolved.presetName,
 					projectRoot: resolved.project.projectRoot,
 					project: resolved.project.project,
 				},
@@ -234,14 +232,23 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 		const publishers = resolved.services
 			.filter((service) => service.awaitPublish)
 			.map((service) => service.name);
+		const requested = new Set(resolved.services.map((service) => service.name));
 		const awaited = publishers.length > 0 ? new Set(publishers) : undefined;
 		if (awaited !== undefined)
 			yield* write(
 				`Waiting for ${[...awaited].join(', ')} to publish readiness…`,
 			);
-		const watched = yield* watchStart(location.socketPath, run, awaited);
+		const watched = yield* watchStart(
+			location.socketPath,
+			run,
+			awaited,
+			requested,
+		);
 		const observed = watched.run;
-		const exited = observed.services.filter(isFinished);
+		const requestedServices = observed.services.filter((service) =>
+			requested.has(service.name),
+		);
+		const exited = requestedServices.filter(isFinished);
 		const report = yield* Effect.forEach(exited, (service) =>
 			Effect.gen(function* () {
 				const output = yield* Effect.exit(
@@ -260,13 +267,15 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 		if (
 			missingReadiness ||
 			(awaited === undefined &&
-				observed.services.length > 0 &&
-				observed.services.every(isFailure))
+				requestedServices.length > 0 &&
+				requestedServices.every(isFailure))
 		)
 			return yield* new CommandError({
-				message: `Run ${observed.projectName}/${observed.presetName} [${shortRunId(observed, watched.runs)}] failed shortly after start:\n  ${summary}`,
+				message: `Run ${observed.projectName} [${shortRunId(observed, watched.runs)}] failed shortly after start:\n  ${summary}`,
 			});
-		yield* write(`Started ${projectName}/${resolved.presetName}: ${run.runId}`);
+		yield* write(
+			`Started ${[...requested].join(', ')} in ${projectName}: ${run.runId}`,
+		);
 		if (report.length > 0)
 			yield* Effect.sync(() =>
 				process.stderr.write(

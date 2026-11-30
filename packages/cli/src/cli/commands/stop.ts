@@ -46,7 +46,7 @@ export const stop = (options: CommandOptions) =>
 				STOP_REQUEST_TIMEOUT_MS,
 			);
 			yield* write(
-				`Stopped ${services.map((service) => service.name).join(', ')} in ${run.projectName}/${run.presetName}`,
+				`Stopped ${services.map((service) => service.name).join(', ')} in ${run.projectName}`,
 			);
 			return;
 		}
@@ -60,5 +60,5 @@ export const stop = (options: CommandOptions) =>
 			},
 			STOP_REQUEST_TIMEOUT_MS,
 		);
-		yield* write(`Stopped ${run.projectName}/${run.presetName}`);
+		yield* write(`Stopped ${run.projectName}`);
 	});

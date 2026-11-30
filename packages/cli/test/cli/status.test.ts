@@ -9,7 +9,6 @@ const run = (
 ): RunRecord => ({
 	runId,
 	projectName,
-	presetName: 'default',
 	canonicalCwd: `/work/${projectName}`,
 	invocationCwd: `/work/${projectName}`,
 	configSnapshot: {},
@@ -38,10 +37,8 @@ describe('CLI status formatting', () => {
 			canonicalCwd: '/work/nisi-other',
 		};
 		const lines = formatStatus([local, remote], true);
-		expect(lines).toContain('nisi/default running [first-ru] — /work/nisi');
-		expect(lines).toContain(
-			'nisi/default running [second-r] — /work/nisi-other',
-		);
+		expect(lines).toContain('nisi running [first-ru] — /work/nisi');
+		expect(lines).toContain('nisi running [second-r] — /work/nisi-other');
 		const summary = formatStatus(
 			[local, remote],
 			false,
@@ -60,19 +57,19 @@ describe('CLI status formatting', () => {
 		);
 		const old = run('c585f251-b000-0000-0000-000000000000', 'other', 'exited');
 		expect(formatStatus([current, old], false)[0]).toBe(
-			'mockingbird/default running [c585f251-a]',
+			'mockingbird running [c585f251-a]',
 		);
 		const all = formatStatus([current, old], true, Date.now(), undefined, [
 			current,
 			old,
 		]);
-		expect(all).toContain('mockingbird/default running [c585f251-a]');
-		expect(all).not.toContain('other/default');
+		expect(all).toContain('mockingbird running [c585f251-a]');
+		expect(all).not.toContain('other [');
 		const onlyFinished = formatStatus([old], false, Date.now(), '/work/other', [
 			current,
 			old,
 		]);
-		expect(onlyFinished[1]).toContain('Last run: other/default [c585f251-b]');
+		expect(onlyFinished[1]).toContain('Last run: other [c585f251-b]');
 		expect(onlyFinished[1]).toContain('devsess tail c585f251-b');
 	});
 	it('renders published URLs, named URLs, and compact JSON while leaving unpublished services unchanged', () => {
@@ -132,7 +129,7 @@ describe('CLI status formatting', () => {
 				Date.parse('2026-09-12T01:00:00.000Z'),
 			),
 		).toEqual([
-			'devsess/default running [current]',
+			'devsess running [current]',
 			'  Started: 2026-09-12T00:00:00.000Z',
 			'  Uptime: 1h 0m',
 			'  web: running — bun run dev (cwd: /work/devsess)',
@@ -149,7 +146,7 @@ describe('CLI status formatting', () => {
 				false,
 				Date.parse('2026-09-12T01:00:00.000Z'),
 			),
-		).toContain('other-project/default running [elsewher]');
+		).toContain('other-project running [elsewher]');
 	});
 
 	it('keeps the last-run summary in --all mode when nothing is active', () => {
@@ -166,7 +163,7 @@ describe('CLI status formatting', () => {
 			),
 		).toEqual([
 			'Nothing running. See `devsess list` for available presets.',
-			'Last run: oagent/default [finished] finished (started 2m 0s ago) — web exit unknown. See: devsess tail finished',
+			'Last run: oagent [finished] finished (started 2m 0s ago) — web exit unknown. See: devsess tail finished',
 		]);
 		expect(formatStatus([], true)).toEqual([
 			'Nothing running. See `devsess list` for available presets.',
@@ -180,7 +177,7 @@ describe('CLI status formatting', () => {
 			),
 		).toEqual([
 			'Nothing running. See `devsess list` for available presets.',
-			'Last run: oagent/default [finished] finished (started 2m 0s ago) — web exit unknown. See: devsess tail finished',
+			'Last run: oagent [finished] finished (started 2m 0s ago) — web exit unknown. See: devsess tail finished',
 		]);
 	});
 
@@ -208,7 +205,7 @@ describe('CLI status formatting', () => {
 				Date.parse('2026-09-12T00:02:00.000Z'),
 				'/work/oagent',
 			)[1],
-		).toContain('Last run: oagent/default [local]');
+		).toContain('Last run: oagent [local]');
 		const web = local.services[0];
 		if (web === undefined) return expect.fail('Missing service fixture');
 		expect(formatService(web)).toBe(
@@ -228,11 +225,11 @@ describe('CLI status formatting', () => {
 		const other = run('other-run', 'mockingbird', 'running');
 		const now = Date.parse('2026-09-12T00:05:00.000Z');
 		expect(formatStatus([local, other], false, now, '/work/oagent')).toEqual([
-			'oagent/default running [local-ru]',
+			'oagent running [local-ru]',
 			'  Started: 2026-09-12T00:00:00.000Z',
 			'  Uptime: 5m 0s',
 			'  web: running — bun run dev (cwd: /work/oagent)',
-			'mockingbird/default running [other-ru] — up 5m 0s, 1 service',
+			'mockingbird running [other-ru] — up 5m 0s, 1 service',
 			'Other projects are summarized. See `devsess status -a` for details.',
 		]);
 		expect(formatStatus([local, other], true, now, '/work/oagent')).toContain(
@@ -245,8 +242,8 @@ describe('CLI status formatting', () => {
 			now,
 			'/work/oagent',
 		);
-		expect(allActive).toContain('oagent/default running [local-ru]');
-		expect(allActive).toContain('mockingbird/default running [other-ru]');
+		expect(allActive).toContain('oagent running [local-ru]');
+		expect(allActive).toContain('mockingbird running [other-ru]');
 		expect(allActive).not.toContain('finished-project');
 		expect(allActive).not.toContain('Other projects are summarized');
 	});

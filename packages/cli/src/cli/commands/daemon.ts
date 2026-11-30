@@ -25,7 +25,7 @@ import { captureInvocation } from '../project-matching';
 import { RunResponseSchema } from '../protocol';
 import { isRunActive, type RunRecord } from '../registry';
 import { shortRunId } from '../run-id';
-import { runPresetName, runSelectsNames } from '../selection';
+import { runSelectsNames } from '../selection';
 import { selfInvocationArguments, stableExecPath } from '../self-invocation';
 
 export class CommandError extends Schema.TaggedError<CommandError>()(
@@ -221,12 +221,10 @@ const runChoices = (
 	allRuns: ReadonlyArray<RunRecord>,
 ) =>
 	runs.map((run) => {
-		const name = `${run.projectName}/${run.presetName}`;
+		const name = run.projectName;
 		const duplicated = runs.some(
 			(other) =>
-				other.runId !== run.runId &&
-				other.projectName === run.projectName &&
-				other.presetName === run.presetName,
+				other.runId !== run.runId && other.projectName === run.projectName,
 		);
 		const shortId = shortRunId(run, allRuns);
 		const location = duplicated ? ` — ${run.canonicalCwd}` : '';
@@ -235,7 +233,7 @@ const runChoices = (
 			label: duplicated
 				? `${name} [${shortId}]${location} started ${run.startedAt}`
 				: `${name} [${shortId}]`,
-			selector: duplicated ? ` --run ${shortId}` : '',
+			selector: ` --run ${shortId}`,
 		};
 	});
 
@@ -245,7 +243,6 @@ const spansCheckouts = (runs: ReadonlyArray<RunRecord>) =>
 			(other) =>
 				other.runId !== run.runId &&
 				other.projectName === run.projectName &&
-				other.presetName === run.presetName &&
 				other.canonicalCwd !== run.canonicalCwd,
 		),
 	);
@@ -321,7 +318,7 @@ const chooseRunFor = (
 		...run,
 		selection: {
 			local: local.some((candidate) => candidate.runId === run.runId),
-			label: `${run.projectName}/${run.presetName} [${shortRunId(run, knownRuns)}]`,
+			label: `${run.projectName} [${shortRunId(run, knownRuns)}]`,
 		},
 	});
 	const explicit =
@@ -352,19 +349,13 @@ const chooseRunFor = (
 			message: `--run ${options.runId} conflicts with ${positionalRunId}.`,
 		});
 	const filterRuns = (available: ReadonlyArray<RunRecord>) => {
-		const named = available.filter(
+		const matching = available.filter(
 			(run) =>
 				inProject(run) &&
 				(selectedNames.length === 0 ||
 					runSelectsNames(run, selectedNames) !== undefined) &&
 				(runId === undefined || run.runId.startsWith(runId)),
 		);
-		const identity = runPresetName(selectedNames);
-		const sameIdentity = named.filter((run) => run.presetName === identity);
-		const matching =
-			selectedNames.length > 0 && sameIdentity.length > 0
-				? sameIdentity
-				: named;
 		const exact =
 			runId === undefined
 				? undefined
@@ -396,7 +387,7 @@ const chooseRunFor = (
 				)
 					.map(
 						(choice) =>
-							`  ${choice.label} — devsess ${command} ${choice.run.projectName}/${choice.run.presetName} --run ${shortRunId(choice.run, knownRuns)}`,
+							`  ${choice.label} — devsess ${command} --run ${shortRunId(choice.run, knownRuns)}`,
 					)
 					.join('\n')}`,
 			});
@@ -412,8 +403,8 @@ const chooseRunFor = (
 		return new CommandError({
 			message:
 				first === undefined
-					? 'Nothing running in this project. See `devsess list` for available presets.'
-					: `Nothing running in this project. Running elsewhere: ${elsewhere.map((choice) => choice.label).join(', ')}. Use \`devsess ${command} ${first.run.projectName}/${first.run.presetName}\` or \`devsess ${command} ${shortRunId(first.run, knownRuns)}\`.`,
+					? 'Nothing running in this project. See `devsess list` for available services and presets.'
+					: `Nothing running in this project. Running elsewhere: ${elsewhere.map((choice) => choice.label).join(', ')}. Use \`devsess ${command} --project ${first.run.projectName}\` or \`devsess ${command} ${shortRunId(first.run, knownRuns)}\`.`,
 		});
 	}
 	if (candidates.length === 0)
@@ -427,7 +418,7 @@ const chooseRunFor = (
 	if (interactive)
 		return Prompt.run(
 			Prompt.AutoComplete({
-				message: 'Choose a running preset',
+				message: 'Choose a run',
 				choices: choices.map((choice) => ({
 					title: choice.label,
 					value: selected(choice.run),
@@ -436,11 +427,11 @@ const chooseRunFor = (
 		).pipe(
 			Effect.catchTag('QuitError', cancelPicker),
 			Effect.mapError(
-				() => new CommandError({ message: 'Preset selection cancelled' }),
+				() => new CommandError({ message: 'Run selection cancelled' }),
 			),
 		);
 	return new CommandError({
-		message: `Multiple running presets match:\n${choices.map((choice) => `  ${choice.label} — devsess ${command} ${choice.run.projectName}/${choice.run.presetName}${choice.selector}`).join('\n')}\nSee \`devsess status\`.`,
+		message: `Multiple running runs match:\n${choices.map((choice) => `  ${choice.label} — devsess ${command}${choice.selector}`).join('\n')}\nSee \`devsess status\`.`,
 	});
 };
 

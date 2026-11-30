@@ -11,16 +11,16 @@ const cliPath = fileURLToPath(new URL('../../src/cli.ts', import.meta.url));
 
 describe('list --names', () => {
 	for (const scenario of [
-		{ projects: ['alpha'], args: [], output: 'dev\nweb\n' },
+		{ projects: ['alpha'], args: [], output: 'app\ndev\nweb\n' },
 		{
 			projects: ['alpha', 'beta'],
 			args: [],
-			output: 'alpha/dev\nalpha/web\nbeta/dev\nbeta/web\n',
+			output: 'alpha/app\nbeta/app\nalpha/dev\nalpha/web\nbeta/dev\nbeta/web\n',
 		},
 		{
 			projects: ['alpha', 'beta'],
 			args: ['--project', 'beta'],
-			output: 'dev\nweb\n',
+			output: 'app\ndev\nweb\n',
 		},
 	]) {
 		it(`prints selectors for ${scenario.projects.join(', ')} ${scenario.args.join(' ')}`, async () => {

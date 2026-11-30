@@ -189,7 +189,7 @@ export const makeRequestDispatcher = (options: {
 					if (active.length > 0 && incoming.params.force !== true)
 						return Effect.fail(
 							new DaemonError({
-								message: `Cannot shut down daemon while runs are active: ${active.map((run) => `${run.projectName}/${run.presetName}`).join(', ')}. Use --force to stop them.`,
+								message: `Cannot shut down daemon while runs are active: ${active.map((run) => `${run.projectName}`).join(', ')}. Use --force to stop them.`,
 							}),
 						);
 					return Effect.forEach(

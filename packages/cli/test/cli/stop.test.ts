@@ -28,7 +28,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -60,7 +59,7 @@ describe('stop command', () => {
 				vi.mocked(chooseRun).mockReturnValue(
 					Effect.succeed({
 						...run,
-						selection: { local: true, label: 'project/dev [run]' },
+						selection: { local: true, label: 'project [run]' },
 					}),
 				);
 				let timeout: number | undefined;

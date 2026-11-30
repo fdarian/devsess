@@ -29,7 +29,6 @@ const startRequest: Extract<DaemonRequest, { method: 'startRun' }> = {
 	params: {
 		runId: 'run',
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},

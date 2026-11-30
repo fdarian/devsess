@@ -20,7 +20,6 @@ import {
 	type QualifiedPreset,
 	qualifiedPresets,
 	resolveServiceCwd,
-	runPresetName,
 	selectPreset,
 } from './selection';
 
@@ -67,11 +66,15 @@ export const resolvePresetCandidates = (
 		};
 	});
 
-/** Most recently started first; presets that never ran keep their config order. */
+/**
+ * Most recently started first; presets that never ran keep their config order. A run
+ * does not record which preset started it, so a preset counts as used by a run of its
+ * project that holds all of the preset's services.
+ */
 export const byRecentUse = (
 	candidates: ReadonlyArray<QualifiedPreset>,
 	runs: ReadonlyArray<
-		Pick<RunRecord, 'projectName' | 'presetName' | 'startedAt'>
+		Pick<RunRecord, 'projectName' | 'startedAt' | 'services'>
 	>,
 ) => {
 	const lastStarted = new Map<QualifiedPreset, string>();
@@ -79,7 +82,9 @@ export const byRecentUse = (
 		for (const run of runs) {
 			if (
 				run.projectName !== candidate.projectName ||
-				run.presetName !== candidate.presetName
+				!candidate.preset.every((name) =>
+					run.services.some((service) => service.name === name),
+				)
 			)
 				continue;
 			const previous = lastStarted.get(candidate);
@@ -173,7 +178,6 @@ export const resolveStart = <E, R>(
 			return {
 				invocation: resolved.invocation,
 				project,
-				presetName: chosen.presetName,
 				services: toServices(project, chosen.preset),
 			};
 		}
@@ -195,7 +199,6 @@ export const resolveStart = <E, R>(
 		return {
 			invocation: resolved.invocation,
 			project: match.project,
-			presetName: runPresetName(selectors.names),
 			services: toServices(match.project, match.serviceNames),
 		};
 	});

@@ -59,13 +59,13 @@ export const chooseServices = (
 		options.runId === undefined && !positionalId
 			? ''
 			: ` --run ${shortRunId(run, runs)}`;
-	const selector = `${run.projectName}/${run.presetName}${runFlag}`;
+	const selector = `--project ${run.projectName}${runFlag}`;
 	const prefix = `devsess ${command} ${selector}`;
 	const serviceCommand = (candidate: { readonly name: string }) =>
 		`devsess ${command} ${run.projectName}/${candidate.name}${runFlag}`;
 	if (services.length === 0)
 		return new CommandError({
-			message: `No matching ${command === 'attach' ? 'live ' : ''}service${hasSelection ? ` named ${names.join(' ')}` : ''} in ${run.projectName}/${run.presetName}. Available: ${available.map((candidate) => candidate.name).join(', ')}. See \`devsess status\`.`,
+			message: `No matching ${command === 'attach' ? 'live ' : ''}service${hasSelection ? ` named ${names.join(' ')}` : ''} in ${run.projectName}. Available: ${available.map((candidate) => candidate.name).join(', ')}. See \`devsess status\`.`,
 		});
 	if (interactive)
 		return Prompt.run(
@@ -90,6 +90,6 @@ export const chooseServices = (
 			),
 		);
 	return new CommandError({
-		message: `Multiple services in ${run.projectName}/${run.presetName}:\n${services.map((candidate) => `  ${candidate.name} — ${serviceCommand(candidate)}`).join('\n')}${command === 'tail' || command === 'restart' ? `\n  all services — ${prefix} --all-services` : ''}`,
+		message: `Multiple services in ${run.projectName}:\n${services.map((candidate) => `  ${candidate.name} — ${serviceCommand(candidate)}`).join('\n')}${command === 'tail' || command === 'restart' ? `\n  all services — ${prefix} --all-services` : ''}`,
 	});
 };

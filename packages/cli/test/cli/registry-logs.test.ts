@@ -16,7 +16,6 @@ import { makeTempDir } from '../support/temp-dir';
 const run = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'workspace',
-	presetName: 'dev',
 	canonicalCwd: '/workspace',
 	invocationCwd: '/workspace/apps/web',
 	configSnapshot: { projects: {} },
@@ -32,7 +31,7 @@ const run = (runId: string): RunRecord => ({
 
 describe('Registry', () => {
 	it.effect(
-		'keeps the latest finished run per project, preset, and checkout and removes older logs',
+		'keeps the latest finished run per project and checkout and removes older logs',
 		() =>
 			runTest(
 				Effect.gen(function* () {
@@ -45,7 +44,6 @@ describe('Registry', () => {
 					);
 					const old = crypto.randomUUID();
 					const current = crypto.randomUUID();
-					const differentPreset = crypto.randomUUID();
 					const differentCwd = crypto.randomUUID();
 					const active = crypto.randomUUID();
 					const orphan = crypto.randomUUID();
@@ -67,16 +65,12 @@ describe('Registry', () => {
 						finished(old, '2026-09-09T00:00:00.000Z'),
 						finished(current, '2026-09-10T00:00:00.000Z'),
 						{
-							...finished(differentPreset, '2026-09-09T00:00:00.000Z'),
-							presetName: 'other',
-						},
-						{
 							...finished(differentCwd, '2026-09-09T00:00:00.000Z'),
 							canonicalCwd: '/another',
 						},
 						{
 							...run(active),
-							presetName: 'active',
+							canonicalCwd: '/active-checkout',
 							services: [
 								{
 									name: 'web',
@@ -89,6 +83,7 @@ describe('Registry', () => {
 						},
 						{
 							...run(orphan),
+							canonicalCwd: '/orphan-checkout',
 							services: [
 								{
 									name: 'web',
@@ -110,7 +105,6 @@ describe('Registry', () => {
 					yield* registry.prune;
 					expect((yield* registry.list).map((record) => record.runId)).toEqual([
 						current,
-						differentPreset,
 						differentCwd,
 						active,
 						orphan,
@@ -118,13 +112,7 @@ describe('Registry', () => {
 					expect(yield* fileSystem.exists(path.join(logsDirectory, old))).toBe(
 						false,
 					);
-					for (const id of [
-						current,
-						differentPreset,
-						differentCwd,
-						active,
-						orphan,
-					])
+					for (const id of [current, differentCwd, active, orphan])
 						expect(yield* fileSystem.exists(path.join(logsDirectory, id))).toBe(
 							true,
 						);

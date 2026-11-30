@@ -15,7 +15,6 @@ const run = (
 ): RunRecord => ({
 	runId,
 	projectName,
-	presetName: 'default',
 	canonicalCwd: '/work/oagent',
 	invocationCwd: '/work/oagent',
 	configSnapshot: {},
@@ -68,14 +67,18 @@ describe('running session selection', () => {
 	);
 
 	it.live(
-		'prefers preset names over run ID prefixes, even across finished runs',
+		'prefers service names over run ID prefixes, even across finished runs',
 		() =>
 			testSelection(
 				Effect.gen(function* () {
 					const target = run('c585f251-0000-0000-0000-000000000000');
+					const base = run('elsewhere-0000', 'other');
 					const preset = {
-						...run('elsewhere-0000', 'other'),
-						presetName: 'c585f251',
+						...base,
+						services: base.services.map((service) => ({
+							...service,
+							name: 'c585f251',
+						})),
 					};
 					expect(shortRunId(target, [target, preset])).toBe('c585f251-');
 					expect(runSelector(target, [target, preset])).toBe('c585f251-');
@@ -209,7 +212,7 @@ describe('running session selection', () => {
 					const all = [older, newer, run('active')];
 					const active = yield* chooseRun(
 						all,
-						{ names: ['oagent/default'] },
+						{ names: ['oagent/engine'] },
 						'tail',
 						false,
 						[],
@@ -218,7 +221,7 @@ describe('running session selection', () => {
 					expect(active.runId).toBe('active');
 					const recent = yield* chooseRun(
 						[],
-						{ names: ['oagent/default'] },
+						{ names: ['oagent/engine'] },
 						'tail',
 						false,
 						[],
@@ -257,7 +260,7 @@ describe('running session selection', () => {
 							run('stale-2', 'oagent', 'failed'),
 							run('active-1'),
 						],
-						{ project: 'oagent', names: ['oagent/default'] },
+						{ project: 'oagent', names: ['oagent/engine'] },
 						'tail',
 						true,
 					).pipe(Effect.timeout('1 second'));
@@ -294,19 +297,17 @@ describe('running session selection', () => {
 					if (Exit.isFailure(result)) {
 						const message = String(Cause.squash(result.cause));
 						expect(message).toContain(
-							'oagent/default [first-1] — /work/oagent started',
+							'oagent [first-1] — /work/oagent started',
 						);
 						expect(message).toContain(
-							'oagent/default [second-2] — /work/oagent started',
+							'oagent [second-2] — /work/oagent started',
 						);
-						expect(message).toContain(
-							'devsess tail oagent/default --run first-1',
-						);
+						expect(message).toContain('devsess tail --run first-1');
 						expect(message).not.toContain('old-3');
 					}
 					const selected = yield* chooseRun(
 						[run('first-1'), run('second-2')],
-						{ names: ['oagent/default'], runId: 'second' },
+						{ names: ['oagent/engine'], runId: 'second' },
 						'tail',
 						false,
 					);
@@ -328,11 +329,9 @@ describe('running session selection', () => {
 				);
 				if (Exit.isFailure(result)) {
 					const message = String(Cause.squash(result.cause));
-					expect(message).toContain('oagent/default [same-id-1]');
-					expect(message).toContain('oagent/default [same-id-2]');
-					expect(message).toContain(
-						'devsess stop oagent/default --run same-id-1',
-					);
+					expect(message).toContain('oagent [same-id-1]');
+					expect(message).toContain('oagent [same-id-2]');
+					expect(message).toContain('devsess stop --run same-id-1');
 				} else expect.fail('Expected duplicate runs to require selection');
 			}),
 		),
@@ -344,16 +343,16 @@ describe('running session selection', () => {
 				const result = yield* Effect.exit(
 					chooseRun(
 						[run('old', 'oagent', 'exited'), run('live', 'other')],
-						{ names: ['oagent/default'] },
+						{ names: ['oagent/engine'] },
 						'attach',
 						false,
 					),
 				);
 				if (Exit.isFailure(result)) {
 					const message = String(Cause.squash(result.cause));
-					expect(message).toContain('Nothing running matches oagent/default');
-					expect(message).toContain('other/default');
-					expect(message).toContain('other/default [live]');
+					expect(message).toContain('Nothing running matches oagent/engine');
+					expect(message).toContain('other');
+					expect(message).toContain('other [live]');
 					expect(message).toContain('devsess status');
 				} else expect.fail('Expected a selection error');
 			}),
@@ -365,7 +364,7 @@ describe('running session selection', () => {
 			Effect.gen(function* () {
 				const selected = yield* chooseRun(
 					[run('elsewhere')],
-					{ project: 'oagent', names: ['default'] },
+					{ project: 'oagent', names: ['engine'] },
 					'tail',
 					false,
 					[],
@@ -383,7 +382,7 @@ describe('running session selection', () => {
 					canonicalCwd: '/work/other-checkout',
 				};
 				for (const options of [
-					{ names: ['oagent/default'] },
+					{ names: ['oagent/engine'] },
 					{ project: 'oagent' },
 				]) {
 					const result = yield* Effect.exit(
@@ -415,7 +414,7 @@ describe('running session selection', () => {
 				const result = yield* Effect.exit(
 					chooseRun(
 						[],
-						{ names: ['oagent/default'] },
+						{ names: ['oagent/engine'] },
 						'tail',
 						false,
 						[],
@@ -425,7 +424,7 @@ describe('running session selection', () => {
 				if (Exit.isFailure(result)) {
 					const message = String(Cause.squash(result.cause));
 					expect(message).toContain(
-						'Multiple finished runs match oagent/default',
+						'Multiple finished runs match oagent/engine',
 					);
 					expect(message).toContain('/work/oagent');
 					expect(message).toContain('/work/other-checkout');
@@ -459,15 +458,15 @@ describe('running session selection', () => {
 						if (Exit.isFailure(result)) {
 							const message = String(Cause.squash(result.cause));
 							expect(message).toContain('Nothing running in this project');
-							expect(message).toContain('mockingbird/default [0079e20e]');
-							expect(message).toContain('elsewhere/default [c585f251]');
+							expect(message).toContain('mockingbird [0079e20e]');
+							expect(message).toContain('elsewhere [c585f251]');
 							expect(message).toContain(
-								`devsess ${command} mockingbird/default`,
+								`devsess ${command} --project mockingbird`,
 							);
 							expect(message).toContain(`devsess ${command} 0079e20e`);
 						}
 						for (const options of [
-							{ names: ['mockingbird/default'] },
+							{ names: ['mockingbird/engine'] },
 							{ project: 'mockingbird' },
 							{ names: ['0079e20e'] },
 						]) {
@@ -535,7 +534,7 @@ describe('running session selection', () => {
 			Effect.gen(function* () {
 				const selected = yield* chooseRun(
 					[run('other-run', 'other'), run('oagent-run')],
-					{ project: 'oagent', names: ['default'] },
+					{ project: 'oagent', names: ['engine'] },
 					'tail',
 					true,
 				).pipe(Effect.timeout('1 second'));

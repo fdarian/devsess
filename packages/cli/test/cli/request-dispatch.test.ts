@@ -11,7 +11,6 @@ import { runTest } from '../support/run-test';
 const activeRun: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -111,7 +110,7 @@ describe('daemon request dispatch', () => {
 					);
 					expect(result._tag).toBe('Failure');
 					if (Exit.isFailure(result))
-						expect(String(result.cause)).toContain('project/dev');
+						expect(String(result.cause)).toContain('project');
 				}),
 			),
 		),

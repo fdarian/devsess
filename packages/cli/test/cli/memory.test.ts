@@ -35,7 +35,6 @@ const identity = { pid: 100, processGroupId: 100, startedAt: 'birth' };
 const run: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/workspace',
 	invocationCwd: '/workspace',
 	configSnapshot: {},

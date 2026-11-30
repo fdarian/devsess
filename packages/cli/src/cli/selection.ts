@@ -136,10 +136,6 @@ export const expandNames = (
 	return uniqueSorted(services);
 };
 
-/** Stands in for the preset name in a run's identity until runs stop being keyed by preset. */
-export const runPresetName = (names: ReadonlyArray<string>) =>
-	uniqueSorted(names).join('-');
-
 /** Drops the optional `project/` qualifier from each selector. */
 export const bareNames = (names: ReadonlyArray<string> | undefined) =>
 	(names ?? []).map((name) => name.slice(name.lastIndexOf('/') + 1));
@@ -147,7 +143,7 @@ export const bareNames = (names: ReadonlyArray<string> | undefined) =>
 /**
  * The services of `run` that `names` stand for, or `undefined` if any name is unknown
  * to it. Runs started before the config reshape carry no project snapshot, so only
- * their service names and own preset name resolve.
+ * their service names resolve.
  */
 export const runSelectsNames = (
 	run: RunRecord,
@@ -160,7 +156,6 @@ export const runSelectsNames = (
 	const selected: Array<string> = [];
 	for (const name of names) {
 		if (runServices.includes(name)) selected.push(name);
-		else if (name === run.presetName) selected.push(...runServices);
 		else {
 			const expanded = Option.isSome(snapshot)
 				? expandName(snapshot.value.project, name)

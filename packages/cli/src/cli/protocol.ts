@@ -39,7 +39,6 @@ export const StartRunRequest = Schema.Struct({
 	params: Schema.Struct({
 		runId: Identifier,
 		projectName: Identifier,
-		presetName: Identifier,
 		canonicalCwd: Schema.NonEmptyString,
 		invocationCwd: Schema.NonEmptyString,
 		configSnapshot: Schema.Json,

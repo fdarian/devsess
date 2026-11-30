@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit } from 'effect';
+import { Deferred, Effect, Exit, Semaphore } from 'effect';
 import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
@@ -8,7 +8,12 @@ import type { OutputWorker } from './output-worker';
 import type { ProcessesService, ProcessIdentity } from './processes';
 import type { DaemonRequest } from './protocol';
 import { createPty } from './pty';
-import { isRunActive, type RegistryService, type RunRecord } from './registry';
+import {
+	isActive,
+	isRunActive,
+	type RegistryService,
+	type RunRecord,
+} from './registry';
 import {
 	aggregateState,
 	type LiveService,
@@ -45,15 +50,125 @@ export const makeRunStart = (options: {
 		pid: number,
 	) => void;
 }) => {
+	const startLock = Semaphore.makeUnsafe(1);
+	const spawnAll = (
+		run: RunRecord,
+		names: ReadonlySet<string>,
+		environment: Readonly<Record<string, string>>,
+	) => {
+		const rollback = Effect.gen(function* () {
+			const stopped = yield* options.stopRun(
+				run.runId,
+				false,
+				undefined,
+				names,
+			);
+			const services = stopped.services.map((service) => {
+				if (!names.has(service.name)) return service;
+				const neverStarted =
+					service.process === undefined &&
+					service.exitCode === 0 &&
+					service.signal !== undefined;
+				if (neverStarted)
+					return {
+						...service,
+						state: 'failed' as const,
+						exitCode: 1,
+						signal: undefined,
+					};
+				return {
+					...service,
+					state:
+						service.exitCode === 0 &&
+						(service.state !== 'failed' || service.signal === undefined)
+							? ('exited' as const)
+							: ('failed' as const),
+				};
+			});
+			return yield* options.registry.replace({
+				...stopped,
+				services,
+				state: aggregateState(services),
+			});
+		});
+		return Effect.gen(function* () {
+			for (const service of run.services) {
+				if (names.has(service.name))
+					yield* spawnService(run, service, environment);
+			}
+			return yield* options.registry.get(run.runId);
+		}).pipe(
+			Effect.catch((cause) =>
+				rollback.pipe(Effect.andThen(Effect.fail(cause))),
+			),
+			Effect.tap((stored) =>
+				Effect.sync(() => {
+					if (!isRunActive(stored)) options.environments.delete(run.runId);
+				}),
+			),
+		);
+	};
+	/** Adds the requested services that are not running to a live run and leaves the running ones alone. */
+	const growRun = (
+		run: RunRecord,
+		request: Extract<DaemonRequest, { readonly method: 'startRun' }>,
+	) =>
+		Effect.gen(function* () {
+			const stopping = request.params.services.find((service) =>
+				run.services.some(
+					(candidate) =>
+						candidate.name === service.name && candidate.state === 'stopping',
+				),
+			);
+			if (stopping !== undefined)
+				return yield* new DaemonError({
+					message: `Service ${stopping.name} in run ${run.runId} is still stopping`,
+				});
+			const added = request.params.services.filter(
+				(service) =>
+					!run.services.some(
+						(candidate) =>
+							candidate.name === service.name &&
+							(candidate.state === 'starting' || candidate.state === 'running'),
+					),
+			);
+			const addedNames = new Set(added.map((service) => service.name));
+			const services = [
+				...run.services.filter((service) => !addedNames.has(service.name)),
+				...added.map((service) => ({
+					name: service.name,
+					command: service.command,
+					cwd: service.cwd,
+					awaitPublish: service.awaitPublish,
+					state: 'starting' as const,
+				})),
+			];
+			const grown = yield* options.registry.replace({
+				...run,
+				configSnapshot: request.params.configSnapshot,
+				services,
+				state: aggregateState(services),
+			});
+			if (added.length === 0) return grown;
+			for (const service of added) {
+				if (run.services.some((candidate) => candidate.name === service.name))
+					yield* options.output.appendMarker(
+						{ runId: run.runId, serviceName: service.name },
+						`--- devsess: restarted ${service.name} ---\n`,
+					);
+			}
+			options.environments.set(run.runId, request.params.environment);
+			return yield* spawnAll(grown, addedNames, request.params.environment);
+		});
 	const startRun = (
 		request: Extract<DaemonRequest, { readonly method: 'startRun' }>,
 	) =>
 		Effect.gen(function* () {
 			const existing = yield* options.registry.list;
+			let live: RunRecord | undefined;
 			for (const candidate of existing) {
 				if (
 					candidate.projectName !== request.params.projectName ||
-					candidate.presetName !== request.params.presetName ||
 					candidate.canonicalCwd !== request.params.canonicalCwd
 				)
 					continue;
@@ -88,20 +203,7 @@ export const makeRunStart = (options: {
 						yield* options.registry.replace(refreshed);
 					const verified = yield* options.processes.owns(process);
 					return yield* new DaemonError({
-						message: `Cannot start ${candidate.projectName}/${candidate.presetName}: run ${candidate.runId} service ${orphan.name} PID ${process.pid} PGID ${process.processGroupId} (${verified ? 'process verified alive' : 'process not verified alive; group may be reused'}). Run \`devsess stop ${candidate.runId} --force\` to clear it.`,
-					});
-				}
-				if (
-					refreshed.services.some(
-						(service) =>
-							service.state === 'starting' ||
-							service.state === 'running' ||
-							service.state === 'stopping' ||
-							service.state === 'orphaned',
-					)
-				) {
-					return yield* new DaemonError({
-						message: `Run ${candidate.runId} still has an active service`,
+						message: `Cannot start in ${candidate.projectName}: run ${candidate.runId} service ${orphan.name} PID ${process.pid} PGID ${process.processGroupId} (${verified ? 'process verified alive' : 'process not verified alive; group may be reused'}). Run \`devsess stop ${candidate.runId} --force\` to clear it.`,
 					});
 				}
 				if (
@@ -111,11 +213,13 @@ export const makeRunStart = (options: {
 					)
 				)
 					yield* options.registry.replace(refreshed);
+				if (refreshed.services.some((service) => isActive(service.state)))
+					live = refreshed;
 			}
+			if (live !== undefined) return yield* growRun(live, request);
 			const run: RunRecord = {
 				runId: request.params.runId,
 				projectName: request.params.projectName,
-				presetName: request.params.presetName,
 				canonicalCwd: request.params.canonicalCwd,
 				invocationCwd: request.params.invocationCwd,
 				configSnapshot: request.params.configSnapshot,
@@ -132,54 +236,16 @@ export const makeRunStart = (options: {
 			};
 			yield* options.registry.reserve(run);
 			options.environments.set(run.runId, request.params.environment);
-			const rollback = Effect.gen(function* () {
-				const stopped = yield* options.stopRun(run.runId, false);
-				const services = stopped.services.map((service) => {
-					const neverStarted =
-						service.process === undefined &&
-						service.exitCode === 0 &&
-						service.signal !== undefined;
-					if (neverStarted)
-						return {
-							...service,
-							state: 'failed' as const,
-							exitCode: 1,
-							signal: undefined,
-						};
-					return {
-						...service,
-						state:
-							service.exitCode === 0 &&
-							(service.state !== 'failed' || service.signal === undefined)
-								? ('exited' as const)
-								: ('failed' as const),
-					};
-				});
-				return yield* options.registry.replace({
-					...stopped,
-					services,
-					state: aggregateState(services),
-				});
-			});
-			return yield* Effect.gen(function* () {
-				for (const service of run.services) {
-					yield* spawnService(run, service, request.params.environment);
-				}
-				return yield* options.registry.get(run.runId);
-			}).pipe(
-				Effect.catch((cause) =>
-					rollback.pipe(Effect.andThen(Effect.fail(cause))),
-				),
-				Effect.tap((stored) =>
-					Effect.sync(() => {
-						if (!isRunActive(stored)) options.environments.delete(run.runId);
-					}),
-				),
+			return yield* spawnAll(
+				run,
+				new Set(run.services.map((service) => service.name)),
+				request.params.environment,
+			).pipe(
 				Effect.tapError(() =>
 					Effect.sync(() => options.environments.delete(run.runId)),
 				),
 			);
-		}).pipe(Effect.uninterruptible);
+		}).pipe((effect) => startLock.withPermit(effect), Effect.uninterruptible);
 	const spawnService = (
 		run: RunRecord,
 		service: RunRecord['services'][number],

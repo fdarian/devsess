@@ -42,7 +42,6 @@ const runTest = <A, E, R>(
 const staleRun: RunRecord = {
 	runId: 'stale-run',
 	projectName: 'stale',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},

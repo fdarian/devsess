@@ -28,7 +28,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'failed-run',
 	projectName: 'mockingbird',
-	presetName: 'default',
 	canonicalCwd: '/work/mock',
 	invocationCwd: '/work/mock',
 	configSnapshot: {},

@@ -323,16 +323,14 @@ const waitForStopped = (
 
 const activeLines = (runs: ReadonlyArray<RunRecord>) => [
 	'Live runs:',
-	...runs
-		.filter(isRunActive)
-		.map((run) => `  ${run.projectName}/${run.presetName} ${run.state}`),
+	...runs.filter(isRunActive).map((run) => `  ${run.projectName} ${run.state}`),
 ];
 
 const refusal = (runs: ReadonlyArray<RunRecord>) =>
 	new CommandError({
 		message: `Refusing to stop the daemon while runs are live. Re-run with --force. ${runs
 			.filter(isRunActive)
-			.map((run) => `${run.projectName}/${run.presetName}`)
+			.map((run) => `${run.projectName}`)
 			.join(', ')}`,
 	});
 

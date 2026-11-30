@@ -27,10 +27,10 @@ export const finishedAttachError = (
 			: run.services.filter((service) => selectedNames.includes(service.name));
 	if (services.length === 0)
 		return new CommandError({
-			message: `${names.join(' ')} was not found in ${run.projectName}/${run.presetName}`,
+			message: `${names.join(' ')} was not found in ${run.projectName}`,
 		});
 	return new CommandError({
-		message: `${run.projectName}/${run.presetName} is not running. ${services.map((service) => `${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}. See output: devsess tail ${serviceSelector(run, runs, service.name)}`).join('\n')}`,
+		message: `${run.projectName} is not running. ${services.map((service) => `${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}. See output: devsess tail ${serviceSelector(run, runs, service.name)}`).join('\n')}`,
 	});
 };
 

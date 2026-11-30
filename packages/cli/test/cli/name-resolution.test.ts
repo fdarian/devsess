@@ -12,7 +12,6 @@ import type { RunRecord } from '../../src/cli/registry';
 import {
 	expandName,
 	expandNames,
-	runPresetName,
 	runSelectsNames,
 } from '../../src/cli/selection';
 import { runTest } from '../support/run-test';
@@ -30,18 +29,15 @@ const project: ConfigProject = {
 
 const run = (
 	runId: string,
-	presetName: string,
 	serviceNames: ReadonlyArray<string>,
 	snapshot: RunRecord['configSnapshot'] = {
 		projectName: 'alpha',
-		presetName,
 		projectRoot: '/work/alpha',
 		project,
 	},
 ): RunRecord => ({
 	runId,
 	projectName: 'alpha',
-	presetName,
 	canonicalCwd: '/work/alpha',
 	invocationCwd: '/work/alpha',
 	configSnapshot: snapshot,
@@ -84,11 +80,6 @@ describe('expanding names', () => {
 		]);
 		expect(expandNames(project, ['web', 'missing'])).toBeUndefined();
 	});
-
-	it('labels a run by its sorted, deduplicated names', () => {
-		expect(runPresetName(['default'])).toBe('default');
-		expect(runPresetName(['web', 'engine', 'web'])).toBe('engine-web');
-	});
 });
 
 describe('parsing selectors', () => {
@@ -117,21 +108,20 @@ describe('parsing selectors', () => {
 });
 
 describe('selecting names inside a run', () => {
-	it('resolves services, the run own preset, and presets from the snapshot', () => {
-		const started = run('a', 'default', ['engine', 'web']);
+	it('resolves services and presets from the snapshot', () => {
+		const started = run('a', ['engine', 'web']);
 		expect(runSelectsNames(started, ['web'])).toEqual(['web']);
-		expect(runSelectsNames(started, ['default'])).toEqual(['engine', 'web']);
 		expect(runSelectsNames(started, ['full'])).toEqual(['engine', 'web']);
 		expect(runSelectsNames(started, ['storybook'])).toBeUndefined();
 		expect(runSelectsNames(started, ['web', 'missing'])).toBeUndefined();
 	});
 
 	it('does not claim a preset the run only partly started', () => {
-		expect(runSelectsNames(run('a', 'web', ['web']), ['full'])).toBeUndefined();
+		expect(runSelectsNames(run('a', ['web']), ['full'])).toBeUndefined();
 	});
 
 	it('still resolves service names for a run recorded before the config reshape', () => {
-		const legacy = run('a', 'default', ['engine', 'web'], { preset: {} });
+		const legacy = run('a', ['engine', 'web'], { preset: {} });
 		expect(runSelectsNames(legacy, ['web'])).toEqual(['web']);
 		expect(runSelectsNames(legacy, ['full'])).toBeUndefined();
 	});
@@ -141,8 +131,8 @@ describe('selecting names inside a run', () => {
 		() =>
 			withTerminal(
 				Effect.gen(function* () {
-					const storybook = run('storybook-run', 'storybook', ['storybook']);
-					const full = run('full-run', 'full', ['engine', 'web']);
+					const storybook = run('storybook-run', ['storybook']);
+					const full = run('full-run', ['engine', 'web']);
 					const byService = yield* chooseRun(
 						[storybook, full],
 						{ names: ['engine'] },
@@ -178,30 +168,12 @@ describe('selecting names inside a run', () => {
 			),
 	);
 
-	it.live(
-		'prefers the run started under the same name when several contain the service',
-		() =>
-			withTerminal(
-				Effect.gen(function* () {
-					const web = run('web-run', 'web', ['web']);
-					const full = run('full-run', 'full', ['engine', 'web']);
-					const selected = yield* chooseRun(
-						[full, web],
-						{ names: ['web'] },
-						'stop',
-						false,
-					);
-					expect(selected.runId).toBe('web-run');
-				}),
-			),
-	);
-
 	it.live('fails when no running run knows the name', () =>
 		withTerminal(
 			Effect.gen(function* () {
 				const exit = yield* Effect.exit(
 					chooseRun(
-						[run('web-run', 'web', ['web'])],
+						[run('web-run', ['web'])],
 						{ names: ['storybook'] },
 						'stop',
 						false,
@@ -250,7 +222,6 @@ describe('resolving names to start', () => {
 						false,
 						never,
 					);
-					expect(service.presetName).toBe('shared');
 					expect(service.services).toEqual([
 						{
 							name: 'shared',
@@ -264,7 +235,6 @@ describe('resolving names to start', () => {
 						false,
 						never,
 					);
-					expect(both.presetName).toBe('dev-shared');
 					expect(both.services.map((entry) => entry.name)).toEqual([
 						'shared',
 						'web',

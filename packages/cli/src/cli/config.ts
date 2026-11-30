@@ -48,7 +48,6 @@ const ProjectSchema = Schema.Struct({
 /** What `startRun` stores on the run, so later commands can expand names without the config file. */
 export const RunConfigSnapshotSchema = Schema.Struct({
 	projectName: Identifier,
-	presetName: Identifier,
 	projectRoot: Schema.NonEmptyString,
 	project: ProjectSchema,
 });

@@ -15,7 +15,6 @@ import { runTest } from '../support/run-test';
 const run = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'project',
-	presetName: 'default',
 	canonicalCwd: '/work/project',
 	invocationCwd: '/work/project',
 	configSnapshot: {},
@@ -136,7 +135,7 @@ describe('picker cancellation', () => {
 					);
 					expectInterrupted(exit);
 					expect(displayed.join('')).toContain(
-						`Choose a service to ${command} in project/default [0079e20e]`,
+						`Choose a service to ${command} in project [0079e20e]`,
 					);
 				}
 				const local = yield* chooseRun([remote], {}, 'tail', true, [remote]);
@@ -147,9 +146,7 @@ describe('picker cancellation', () => {
 				expect(displayed.slice(before).join('')).toContain(
 					'Choose a service to tail',
 				);
-				expect(displayed.slice(before).join('')).not.toContain(
-					'in project/default',
-				);
+				expect(displayed.slice(before).join('')).not.toContain('in project');
 			}).pipe(Effect.provide(quitTerminal(displayed))),
 		);
 	});

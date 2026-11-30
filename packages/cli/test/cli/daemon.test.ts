@@ -48,7 +48,6 @@ const start = (
 	params: {
 		runId,
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},
@@ -76,7 +75,6 @@ const identity = (pid: number) => ({
 const orphanedRun = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -123,7 +121,6 @@ const finishedRun = (runId: string): RunRecord => ({
 const processlessRun = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -506,7 +503,7 @@ describe('daemon lifetime and failure handling', () => {
 						expect(Exit.isFailure(blocked)).toBe(true);
 						if (Exit.isFailure(blocked)) {
 							expect(Cause.pretty(blocked.cause)).toContain(
-								'Cannot start project/dev',
+								'Cannot start in project',
 							);
 							expect(Cause.pretty(blocked.cause)).not.toContain(
 								'cannot remove logs',
@@ -1327,7 +1324,7 @@ describe('daemon lifetime and failure handling', () => {
 						const unrelated = start('unrelated');
 						const started = yield* daemon.request({
 							...unrelated,
-							params: { ...unrelated.params, presetName: 'other' },
+							params: { ...unrelated.params, canonicalCwd: '/elsewhere' },
 						});
 						expect(started).toMatchObject({ runId: 'unrelated' });
 					}).pipe(Effect.provide(state.layer(join(root, 'daemon.sock'))));

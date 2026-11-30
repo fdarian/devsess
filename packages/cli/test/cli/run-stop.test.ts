@@ -14,7 +14,6 @@ describe('stop failures', () => {
 				const run: RunRecord = {
 					runId: 'run',
 					projectName: 'project',
-					presetName: 'dev',
 					canonicalCwd: '/tmp',
 					invocationCwd: '/tmp',
 					configSnapshot: {},
@@ -68,7 +67,6 @@ describe('stop deadline', () => {
 	const runningRun = (): RunRecord => ({
 		runId: 'run',
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},
@@ -245,7 +243,6 @@ describe('stop output drain', () => {
 					const run: RunRecord = {
 						runId: 'run',
 						projectName: 'project',
-						presetName: 'dev',
 						canonicalCwd: '/tmp',
 						invocationCwd: '/tmp',
 						configSnapshot: {},

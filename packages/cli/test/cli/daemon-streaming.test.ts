@@ -31,7 +31,6 @@ const startRequest = (
 	params: {
 		runId,
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd,
 		invocationCwd: cwd,
 		configSnapshot: {},

@@ -50,7 +50,6 @@ describe('CLI available list', () => {
 					Effect.die('the names are explicit, so recent runs are never read'),
 				);
 				expect(selected.project.projectName).toBe('project');
-				expect(selected.presetName).toBe('dev');
 				expect(selected.services).toEqual([
 					{
 						name: 'web',
@@ -64,7 +63,6 @@ describe('CLI available list', () => {
 					false,
 					Effect.die('the names are explicit, so recent runs are never read'),
 				);
-				expect(bareService.presetName).toBe('db-dev');
 				expect(bareService.services.map((service) => service.name)).toEqual([
 					'db',
 					'web',
@@ -110,7 +108,6 @@ describe('CLI available list', () => {
 				{
 					runId: 'run',
 					projectName: 'project',
-					presetName: 'dev',
 					canonicalCwd: '/work/project',
 					invocationCwd: '/work/project',
 					configSnapshot: {},
@@ -129,7 +126,10 @@ describe('CLI available list', () => {
 			]),
 			false,
 		);
-		expect(lines).toContain('  project/dev [running]');
+		expect(lines).toContain('  project/dev [running]: web');
+		expect(lines).toContain(
+			'  project/web [running]: bun dev (cwd: /work/project)',
+		);
 		expect(lines).toContain('Bare start: auto-selects project/dev.');
 	});
 });

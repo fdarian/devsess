@@ -46,7 +46,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -118,7 +117,7 @@ describe('tail command', () => {
 			vi.mocked(chooseRun).mockReturnValue(
 				Effect.succeed({
 					...selected,
-					selection: { local: true, label: 'project/dev [run]' },
+					selection: { local: true, label: 'project [run]' },
 				}),
 			);
 			vi.mocked(openDaemonStream).mockReturnValue(
@@ -162,7 +161,7 @@ describe('tail command', () => {
 				if (result._tag === 'Failure')
 					expect(Runtime.getErrorExitCode(Cause.squash(result.cause))).toBe(7);
 				expect(stderr).toHaveBeenCalledWith(
-					'project/dev [run] is not running; replaying its last output.\n',
+					'project [run] is not running; replaying its last output.\n',
 				);
 			}),
 		),
@@ -309,7 +308,7 @@ describe('tail command', () => {
 					vi.mocked(chooseRun).mockReturnValue(
 						Effect.succeed({
 							...multiRun,
-							selection: { local: true, label: 'project/dev [run]' },
+							selection: { local: true, label: 'project [run]' },
 						}),
 					);
 					vi.mocked(openDaemonStream).mockImplementation((options) => {
