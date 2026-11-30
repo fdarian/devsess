@@ -3,7 +3,7 @@ import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner';
 import {
-	awaitRunningSignal,
+	awaitRunningAt,
 	publishRunningSignal,
 	resolveSiblingDir,
 	runningSignalPath,
@@ -73,10 +73,7 @@ export const defineDevCli = (config: {
 						),
 					awaitRunning: <T>(pkg: string) =>
 						Effect.runPromiseWith(services)(
-							awaitRunningSignal<T>(
-								runningSignalPath(resolveSiblingDir(pkg, config.dir)),
-								{ parse: (raw) => JSON.parse(raw) as T },
-							),
+							awaitRunningAt<T>(resolveSiblingDir(pkg, config.dir)),
 						),
 				};
 

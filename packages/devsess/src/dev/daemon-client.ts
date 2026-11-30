@@ -1,5 +1,5 @@
 import { createConnection } from 'node:net';
-import { Config, ConfigProvider, Effect, Option, Schema } from 'effect';
+import { Config, ConfigProvider, Data, Effect, Option, Schema } from 'effect';
 import { readSocketLine } from '../socket-line';
 
 // The daemon serves requests one at a time, so a readiness report can queue
@@ -16,6 +16,14 @@ const DaemonResponse = Schema.fromJsonString(
 		error: Schema.optional(Schema.String),
 	}),
 );
+
+export class DaemonRequestError extends Data.TaggedError('DaemonRequestError')<{
+	readonly message: string;
+	readonly cause?: unknown;
+}> {}
+
+const describeCause = (cause: unknown) =>
+	cause instanceof Error ? cause.message : String(cause);
 
 type ServiceIdentity = {
 	readonly socketPath: string;
@@ -53,10 +61,10 @@ export const sendDaemonRequest = (
 		readonly method: string;
 		readonly params: Readonly<Record<string, unknown>>;
 	},
-	timeoutMs = RESPONSE_TIMEOUT_MS,
+	timeoutMs: number | 'none' = RESPONSE_TIMEOUT_MS,
 ) =>
 	Effect.tryPromise({
-		try: () =>
+		try: (signal) =>
 			new Promise<string>((resolve, reject) => {
 				const socket = createConnection(identity.socketPath);
 				let settled = false;
@@ -64,13 +72,21 @@ export const sendDaemonRequest = (
 					if (settled) return;
 					settled = true;
 					clearTimeout(timer);
+					signal.removeEventListener('abort', aborted);
 					socket.destroy();
 					complete();
 				};
-				const timer = setTimeout(
-					() => finish(() => reject(new Error('Daemon request timed out'))),
-					timeoutMs,
-				);
+				const timer =
+					timeoutMs === 'none'
+						? undefined
+						: setTimeout(
+								() =>
+									finish(() => reject(new Error('Daemon request timed out'))),
+								timeoutMs,
+							);
+				const aborted = () =>
+					finish(() => reject(new Error('Daemon request interrupted')));
+				signal.addEventListener('abort', aborted);
 				socket.once('connect', () =>
 					socket.write(`${JSON.stringify(request)}\n`),
 				);
@@ -79,12 +95,32 @@ export const sendDaemonRequest = (
 					(cause) => finish(() => reject(cause)),
 				);
 			}),
-		catch: (cause) => new Error('Could not send request to daemon', { cause }),
+		catch: (cause) =>
+			new DaemonRequestError({
+				message: `Could not send request to daemon: ${describeCause(cause)}`,
+				cause,
+			}),
 	}).pipe(
-		Effect.flatMap(Schema.decodeUnknownEffect(DaemonResponse)),
-		Effect.flatMap((response) =>
-			response.requestId === request.requestId && response.ok
-				? Effect.void
-				: Effect.fail(new Error('Daemon did not acknowledge request')),
+		Effect.flatMap((line) =>
+			Schema.decodeUnknownEffect(DaemonResponse)(line).pipe(
+				Effect.mapError(
+					(cause) =>
+						new DaemonRequestError({
+							message: `Daemon sent an unreadable response: ${describeCause(cause)}`,
+							cause,
+						}),
+				),
+			),
 		),
+		Effect.flatMap((response) => {
+			if (response.requestId !== request.requestId)
+				return new DaemonRequestError({
+					message: 'Daemon response did not match the request',
+				});
+			if (!response.ok)
+				return new DaemonRequestError({
+					message: response.error ?? 'Daemon did not acknowledge request',
+				});
+			return Effect.succeed(response.result);
+		}),
 	);

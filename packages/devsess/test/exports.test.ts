@@ -28,6 +28,7 @@ describe('the root entrypoint (.)', () => {
 		expect(typeof pkg.SessionState).toBe('object');
 		expect(typeof pkg.SessionState.slot).toBe('function');
 		expect(typeof pkg.SessionStateError).toBe('function');
+		expect(typeof pkg.AwaitRunningError).toBe('function');
 	});
 
 	it('deliberately does not re-export Schema (unlike ./async)', () => {

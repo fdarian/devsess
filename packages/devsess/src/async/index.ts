@@ -4,6 +4,7 @@
 export { Schema } from 'effect';
 export * as cli from 'effect/cli';
 
+export { AwaitRunningError } from '../dev/daemon-await';
 export { SessionStateError } from '../dev/session-state';
 export { defineDevCli } from './define-cli';
 export { createDevSessions, type DevSessionManager } from './dev-sessions';

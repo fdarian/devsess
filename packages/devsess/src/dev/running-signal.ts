@@ -5,6 +5,7 @@ import { Deferred, Effect } from 'effect';
 import { FileSystem } from 'effect/FileSystem';
 import { Path } from 'effect/Path';
 import { DevSessions } from '../dev-sessions';
+import { awaitDaemonService } from './daemon-await';
 import { publishDaemonReadiness } from './daemon-readiness';
 
 const RUNNING_SIGNAL_FILE = '.data/running.json';
@@ -107,14 +108,25 @@ export const publishRunning = (value: unknown) =>
 	});
 
 /**
+ * Awaits the sibling package in `dir`. Under a devsess daemon the daemon waits
+ * (and starts the service if it is configured); otherwise, or when the daemon
+ * does not manage `dir`, this waits on the sibling's running-signal file.
+ */
+export const awaitRunningAt = <T>(dir: string) =>
+	Effect.gen(function* () {
+		const viaDaemon = yield* awaitDaemonService(dir);
+		if (viaDaemon !== undefined) return viaDaemon.value as T;
+		return yield* awaitRunningSignal<T>(runningSignalPath(dir), {
+			parse: (raw) => JSON.parse(raw) as T,
+		});
+	});
+
+/**
  * Awaits the running-signal file of another package in the workspace (`pkg`, resolved
  * relative to the project root the same way `resolveSiblingDir` resolves any spec).
  */
 export const awaitRunning = <T>(pkg: string) =>
 	Effect.gen(function* () {
 		const sessions = yield* DevSessions;
-		return yield* awaitRunningSignal<T>(
-			runningSignalPath(resolveSiblingDir(pkg, sessions.dir)),
-			{ parse: (raw) => JSON.parse(raw) as T },
-		);
+		return yield* awaitRunningAt<T>(resolveSiblingDir(pkg, sessions.dir));
 	});
