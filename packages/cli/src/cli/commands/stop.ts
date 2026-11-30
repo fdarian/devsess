@@ -1,5 +1,6 @@
 import { Effect } from 'effect';
 import { callDaemon } from '../client';
+import { bareNames, runSelectsNames } from '../selection';
 import { STOP_REQUEST_TIMEOUT_MS } from '../termination';
 import {
 	type CommandOptions,
@@ -21,7 +22,8 @@ export const stop = (options: CommandOptions) =>
 			resolved.local,
 		);
 		const force = options.force === true ? { force: true } : {};
-		if (options.service !== undefined) {
+		const selectedNames = runSelectsNames(run, bareNames(options.names));
+		if (selectedNames !== undefined && selectedNames.length > 0) {
 			const services = yield* chooseServices(
 				run,
 				options,

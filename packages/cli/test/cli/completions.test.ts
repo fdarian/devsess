@@ -116,7 +116,8 @@ fi
 			for (const scenario of [
 				{ words: "devsess start ''", index: 2, output: 'dev\nweb\n' },
 				{
-					words: "dev start --project x --config 'a b.json' --service web w",
+					words:
+						"dev start --project x --config 'a b.json' --log-level debug w",
 					index: 8,
 					output: 'web\n',
 					callback: 'list\n--names\n--project\nx\n--config\na b.json\n',

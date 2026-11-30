@@ -7,6 +7,7 @@ const expectedErrors = new Set([
 	'DaemonBootstrapError',
 	'DaemonStatusError',
 	'ProjectPathResolutionError',
+	'ProjectRootUnavailableError',
 	'TerminalTransportError',
 	'PlatformError',
 	'ConfigError',

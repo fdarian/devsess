@@ -4,8 +4,8 @@ import { Effect, Option } from 'effect';
 import { FileSystem } from 'effect/FileSystem';
 import { formatPresetList } from '../../src/cli/commands/list';
 import {
-	resolvePreset,
 	resolvePresetCandidates,
+	resolveStart,
 } from '../../src/cli/preset-resolution';
 import { runTest } from '../support/run-test';
 import { makeTempDir } from '../support/temp-dir';
@@ -23,13 +23,15 @@ describe('CLI available list', () => {
 						projects: {
 							project: {
 								matcher: { type: 'path', path: process.cwd() },
-								presets: {
-									dev: {
-										services: {
-											web: { command: 'bun dev', cwd: 'apps/web' },
-										},
+								services: {
+									web: {
+										command: 'bun dev',
+										cwd: 'apps/web',
+										ready: 'publish',
 									},
+									db: { command: 'bun db' },
 								},
+								presets: { dev: ['web'] },
 							},
 						},
 					}),
@@ -41,16 +43,33 @@ describe('CLI available list', () => {
 				expect(
 					resolved.candidates.map((candidate) => candidate.presetName),
 				).toEqual(['dev']);
-				expect(resolved.candidates[0]?.preset.services.web?.command).toBe(
-					'bun dev',
-				);
-				const selected = yield* resolvePreset(
-					{ configPath, preset: 'project/dev' },
+				expect(resolved.candidates[0]?.preset).toEqual(['web']);
+				const selected = yield* resolveStart(
+					{ configPath, names: ['project/dev'] },
 					false,
-					Effect.die('the preset is explicit, so recent runs are never read'),
+					Effect.die('the names are explicit, so recent runs are never read'),
 				);
-				expect(selected.preset.projectName).toBe('project');
-				expect(selected.preset.presetName).toBe('dev');
+				expect(selected.project.projectName).toBe('project');
+				expect(selected.presetName).toBe('dev');
+				expect(selected.services).toEqual([
+					{
+						name: 'web',
+						command: 'bun dev',
+						cwd: join(process.cwd(), 'apps/web'),
+						awaitPublish: true,
+					},
+				]);
+				const bareService = yield* resolveStart(
+					{ configPath, names: ['db', 'dev'] },
+					false,
+					Effect.die('the names are explicit, so recent runs are never read'),
+				);
+				expect(bareService.presetName).toBe('db-dev');
+				expect(bareService.services.map((service) => service.name)).toEqual([
+					'db',
+					'web',
+				]);
+				expect(bareService.services[0]?.cwd).toBe(process.cwd());
 			}),
 		),
 	);
@@ -69,11 +88,11 @@ describe('CLI available list', () => {
 			projects: [
 				{
 					projectName: 'project',
+					projectRoot: '/work/project',
 					project: {
 						matcher: { type: 'path' as const, path: '/work/project' },
-						presets: {
-							dev: { services: { web: { command: 'bun dev' } } },
-						},
+						services: { web: { command: 'bun dev' } },
+						presets: { dev: ['web'] as const },
 					},
 				},
 			],
@@ -81,7 +100,7 @@ describe('CLI available list', () => {
 				{
 					projectName: 'project',
 					presetName: 'dev',
-					preset: { services: { web: { command: 'bun dev' } } },
+					preset: ['web'] as const,
 				},
 			],
 		};

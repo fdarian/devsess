@@ -17,7 +17,7 @@ import { runTest } from '../support/run-test';
 const preset = (projectName: string, presetName: string): QualifiedPreset => ({
 	projectName,
 	presetName,
-	preset: { services: { web: { command: 'sleep 60' } } },
+	preset: ['web'],
 });
 
 const started = (

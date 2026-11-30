@@ -25,32 +25,27 @@ import { tail } from './cli/commands/tail';
 import { Launchctl } from './cli/launchd';
 import { getSeaAsset, isSea } from './cli/sea';
 
-const optionalPreset = Argument.String('preset').pipe(
-	Argument.withDescription('Preset name or project/preset selector.'),
-	Argument.optional,
+const optionalNames = Argument.String('names').pipe(
+	Argument.withDescription(
+		'Services or presets to select, each as a name or project/name.',
+	),
+	Argument.variadic(),
 );
 const optionalString = (name: string, description: string) =>
 	Flag.String(name).pipe(Flag.withDescription(description), Flag.optional);
 const options = {
 	project: optionalString('project', 'Select a configured project by name.'),
-	service: Flag.String('service').pipe(
-		Flag.withAlias('s'),
-		Flag.withDescription('Select one service by name.'),
-		Flag.optional,
-	),
 	configPath: optionalString('config', 'Read configuration from this file.'),
 };
 const value = <A>(option: Option.Option<A>) => Option.getOrUndefined(option);
 const commandOptions = (input: {
 	project: Option.Option<string>;
-	service: Option.Option<string>;
 	configPath: Option.Option<string>;
-	preset: Option.Option<string>;
+	names: ReadonlyArray<string>;
 }) => ({
 	project: value(input.project),
-	service: value(input.service),
 	configPath: value(input.configPath),
-	preset: value(input.preset),
+	names: input.names,
 });
 const selectedOptions = (
 	input: Parameters<typeof commandOptions>[0] & {
@@ -63,14 +58,18 @@ const selectedOptions = (
 
 const startCommand = Command.make(
 	'start',
-	{ ...options, preset: optionalPreset },
+	{ ...options, names: optionalNames },
 	(input) => start(commandOptions(input), process.stdin.isTTY),
-).pipe(Command.withDescription('Start a preset of development services.'));
+).pipe(
+	Command.withDescription(
+		'Start development services, by service or preset name.',
+	),
+);
 const stopCommand = Command.make(
 	'stop',
 	{
 		...options,
-		preset: optionalPreset,
+		names: optionalNames,
 		runId: optionalString('run', 'Select a run by its ID or unique prefix.'),
 		force: Flag.Boolean('force').pipe(
 			Flag.withDefault(false),
@@ -79,15 +78,13 @@ const stopCommand = Command.make(
 	},
 	(input) => stop({ ...selectedOptions(input), force: input.force }),
 ).pipe(
-	Command.withDescription(
-		'Stop an active run, or one service with --service (-s).',
-	),
+	Command.withDescription('Stop an active run, or only the named services.'),
 );
 const restartCommand = Command.make(
 	'restart',
 	{
 		...options,
-		preset: optionalPreset,
+		names: optionalNames,
 		runId: optionalString('run', 'Select a run by its ID or unique prefix.'),
 		allServices: Flag.Boolean('all-services').pipe(
 			Flag.withDefault(false),
@@ -105,7 +102,7 @@ const tailCommand = Command.make(
 	'tail',
 	{
 		...options,
-		preset: optionalPreset,
+		names: optionalNames,
 		runId: optionalString('run', 'Select a run by its ID or unique prefix.'),
 		allServices: Flag.Boolean('all-services').pipe(
 			Flag.withDefault(false),
@@ -146,7 +143,7 @@ const attachCommand = Command.make(
 	'attach',
 	{
 		...options,
-		preset: optionalPreset,
+		names: optionalNames,
 		runId: optionalString('run', 'Select a run by its ID or unique prefix.'),
 	},
 	(input) => attach(selectedOptions(input)),

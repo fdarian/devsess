@@ -1,6 +1,13 @@
 import { isAbsolute, resolve } from 'node:path';
-import type { ConfigPreset, ConfigService } from './config';
-import type { Invocation, MatchedProject } from './project-matching';
+import { Option, Schema } from 'effect';
+import {
+	type ConfigPreset,
+	type ConfigProject,
+	type ConfigService,
+	RunConfigSnapshotSchema,
+} from './config';
+import type { MatchedProject } from './project-matching';
+import type { RunRecord } from './registry';
 
 export type QualifiedPreset = {
 	projectName: string;
@@ -88,16 +95,83 @@ export const selectPreset = (
 		: { _tag: 'Selected', preset };
 };
 
-/** Applies the start-time cwd rule without consulting the daemon's cwd. */
+/** Resolves a service's `cwd` against the project root, not the invocation directory. */
 export const resolveServiceCwd = (
 	service: ConfigService,
-	invocation: Invocation,
+	projectRoot: string,
 ) => {
 	if (service.cwd === undefined) {
-		return invocation.invocationCwd;
+		return projectRoot;
 	}
 	if (isAbsolute(service.cwd)) {
 		return service.cwd;
 	}
-	return resolve(invocation.invocationCwd, service.cwd);
+	return resolve(projectRoot, service.cwd);
+};
+
+/** A name is a service, which stands for itself, or a preset, which stands for its services. */
+export const expandName = (
+	project: ConfigProject,
+	name: string,
+): ReadonlyArray<string> | undefined => {
+	if (Object.hasOwn(project.services, name)) return [name];
+	if (Object.hasOwn(project.presets, name)) return project.presets[name];
+	return undefined;
+};
+
+const uniqueSorted = (names: ReadonlyArray<string>) =>
+	[...new Set(names)].sort((left, right) => left.localeCompare(right));
+
+/** Union of the services the names stand for; `undefined` when a name is unknown to the project. */
+export const expandNames = (
+	project: ConfigProject,
+	names: ReadonlyArray<string>,
+) => {
+	const services: Array<string> = [];
+	for (const name of names) {
+		const expanded = expandName(project, name);
+		if (expanded === undefined) return undefined;
+		services.push(...expanded);
+	}
+	return uniqueSorted(services);
+};
+
+/** Stands in for the preset name in a run's identity until runs stop being keyed by preset. */
+export const runPresetName = (names: ReadonlyArray<string>) =>
+	uniqueSorted(names).join('-');
+
+/** Drops the optional `project/` qualifier from each selector. */
+export const bareNames = (names: ReadonlyArray<string> | undefined) =>
+	(names ?? []).map((name) => name.slice(name.lastIndexOf('/') + 1));
+
+/**
+ * The services of `run` that `names` stand for, or `undefined` if any name is unknown
+ * to it. Runs started before the config reshape carry no project snapshot, so only
+ * their service names and own preset name resolve.
+ */
+export const runSelectsNames = (
+	run: RunRecord,
+	names: ReadonlyArray<string>,
+): ReadonlyArray<string> | undefined => {
+	const snapshot = Schema.decodeUnknownOption(RunConfigSnapshotSchema)(
+		run.configSnapshot,
+	);
+	const runServices = run.services.map((service) => service.name);
+	const selected: Array<string> = [];
+	for (const name of names) {
+		if (runServices.includes(name)) selected.push(name);
+		else if (name === run.presetName) selected.push(...runServices);
+		else {
+			const expanded = Option.isSome(snapshot)
+				? expandName(snapshot.value.project, name)
+				: undefined;
+			if (
+				expanded === undefined ||
+				!expanded.every((service) => runServices.includes(service))
+			)
+				return undefined;
+			selected.push(...expanded);
+		}
+	}
+	return uniqueSorted(selected);
 };

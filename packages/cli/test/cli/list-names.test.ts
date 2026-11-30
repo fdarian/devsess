@@ -35,10 +35,8 @@ describe('list --names', () => {
 								name,
 								{
 									matcher: { type: 'path', path: directory },
-									presets: {
-										web: { services: { web: { command: 'echo web' } } },
-										dev: { services: { web: { command: 'echo dev' } } },
-									},
+									services: { app: { command: 'echo app' } },
+									presets: { web: ['app'], dev: ['app'] },
 								},
 							]),
 						),

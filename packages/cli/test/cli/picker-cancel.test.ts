@@ -95,12 +95,12 @@ describe('picker cancellation', () => {
 									{
 										projectName: 'project',
 										presetName: 'first',
-										preset: { services: { web: { command: 'sleep 60' } } },
+										preset: ['web'],
 									},
 									{
 										projectName: 'project',
 										presetName: 'second',
-										preset: { services: { web: { command: 'sleep 60' } } },
+										preset: ['web'],
 									},
 								],
 								undefined,

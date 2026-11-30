@@ -2,7 +2,8 @@ import { Effect } from 'effect';
 import { attachSession } from '../attach-session';
 import { serviceExitCode } from '../exit-status';
 import { isRunActive, type RunRecord } from '../registry';
-import { runSelector } from '../run-id';
+import { serviceSelector } from '../run-id';
+import { bareNames, runSelectsNames } from '../selection';
 import { openDaemonStream } from '../terminal';
 import {
 	CommandError,
@@ -18,16 +19,18 @@ export const finishedAttachError = (
 	options: CommandOptions,
 	runs: ReadonlyArray<RunRecord> = [run],
 ) => {
+	const names = bareNames(options.names);
+	const selectedNames = runSelectsNames(run, names);
 	const services =
-		options.service === undefined
+		selectedNames === undefined || selectedNames.length === 0
 			? run.services
-			: run.services.filter((service) => service.name === options.service);
+			: run.services.filter((service) => selectedNames.includes(service.name));
 	if (services.length === 0)
 		return new CommandError({
-			message: `Service ${options.service} was not found in ${run.projectName}/${run.presetName}`,
+			message: `${names.join(' ')} was not found in ${run.projectName}/${run.presetName}`,
 		});
 	return new CommandError({
-		message: `${run.projectName}/${run.presetName} is not running. ${services.map((service) => `${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}. See output: devsess tail ${runSelector(run, runs)} --service ${service.name}`).join('\n')}`,
+		message: `${run.projectName}/${run.presetName} is not running. ${services.map((service) => `${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}. See output: devsess tail ${serviceSelector(run, runs, service.name)}`).join('\n')}`,
 	});
 };
 

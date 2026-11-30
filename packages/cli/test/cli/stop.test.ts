@@ -76,7 +76,7 @@ describe('stop command', () => {
 				expect(vi.mocked(callDaemon).mock.calls.at(-1)?.[1].method).toBe(
 					'stopRun',
 				);
-				yield* stop({ service: 'web', force: true });
+				yield* stop({ names: ['web'], force: true });
 				expect(vi.mocked(callDaemon).mock.calls.at(-1)?.[1]).toMatchObject({
 					method: 'stopServices',
 					params: { runId: 'run', serviceNames: ['web'], force: true },

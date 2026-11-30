@@ -23,3 +23,10 @@ export const runSelector = (run: RunRecord, runs: ReadonlyArray<RunRecord>) => {
 		? `${run.projectName}/${run.presetName} --run ${shortId}`
 		: shortId;
 };
+
+/** Selects one service of one run; the run ID keeps it unambiguous across checkouts. */
+export const serviceSelector = (
+	run: RunRecord,
+	runs: ReadonlyArray<RunRecord>,
+	serviceName: string,
+) => `${run.projectName}/${serviceName} --run ${shortRunId(run, runs)}`;

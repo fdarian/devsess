@@ -18,7 +18,7 @@ if (( $+functions[_devsess] )); then
           break
         fi
         case "$word" in
-          --project|--config|--service|-s|--log-level|--completions)
+          --project|--config|--log-level|--completions)
             (( i++ ))
             if (( i >= CURRENT )); then
               _devsess_base "$@"
@@ -29,7 +29,7 @@ if (( $+functions[_devsess] )); then
             fi
             ;;
           --project=*|--config=*) callback_args+=("$word") ;;
-          --service=*|-s?*|--log-level=*|--completions=*) ;;
+          --log-level=*|--completions=*) ;;
           --) end_options=1 ;;
           --help|-h|--version|-v|--wizard) ;;
           -*) _devsess_base "$@"; return ;;
@@ -64,7 +64,7 @@ _devsess_custom_completions() {
         break
       fi
       case "$word" in
-        --project|--config|--service|-s|--log-level|--completions)
+        --project|--config|--log-level|--completions)
           (( i++ ))
           if [[ "\${COMP_WORDS[i]}" == = ]]; then
             (( i++ ))
@@ -78,7 +78,7 @@ _devsess_custom_completions() {
           fi
           ;;
         --project=*|--config=*) callback_args+=("$word") ;;
-        --service=*|-s?*|--log-level=*|--completions=*) ;;
+        --log-level=*|--completions=*) ;;
         --) end_options=1 ;;
         --help|-h|--version|-v|--wizard) ;;
         -*) _devsess; return ;;
@@ -114,7 +114,7 @@ function __devsess_start_presets --argument-names mode
     set -l word $words[$i]
     test $end_options -eq 0; or return 1
     switch "$word"
-      case --project --config --service -s --log-level --completions
+      case --project --config --log-level --completions
         set i (math $i + 1)
         test $i -le (count $words); or return 1
         if contains -- "$word" --project --config
@@ -122,7 +122,7 @@ function __devsess_start_presets --argument-names mode
         end
       case '--project=*' '--config=*'
         set -a callback_args "$word"
-      case '--service=*' '-s?*' '--log-level=*' '--completions=*'
+      case '--log-level=*' '--completions=*'
       case --
         set end_options 1
       case --help -h --version -v --wizard

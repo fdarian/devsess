@@ -56,7 +56,7 @@ describe('running session selection', () => {
 					for (const command of ['attach', 'tail', 'stop']) {
 						const selected = yield* chooseRun(
 							[elsewhere, target],
-							{ preset: 'c585f251' },
+							{ names: ['c585f251'] },
 							command,
 							false,
 							[elsewhere],
@@ -81,7 +81,7 @@ describe('running session selection', () => {
 					expect(runSelector(target, [target, preset])).toBe('c585f251-');
 					const selected = yield* chooseRun(
 						[target, preset],
-						{ preset: 'c585f251' },
+						{ names: ['c585f251'] },
 						'attach',
 						false,
 						[],
@@ -89,7 +89,7 @@ describe('running session selection', () => {
 					expect(selected.runId).toBe(preset.runId);
 					const byId = yield* chooseRun(
 						[target, preset],
-						{ preset: 'c585f251-' },
+						{ names: ['c585f251-'] },
 						'attach',
 						false,
 						[],
@@ -105,7 +105,7 @@ describe('running session selection', () => {
 					};
 					const replayed = yield* chooseRun(
 						[target],
-						{ preset: 'c585f251' },
+						{ names: ['c585f251'] },
 						'tail',
 						false,
 						[],
@@ -129,7 +129,7 @@ describe('running session selection', () => {
 					);
 					const selected = yield* chooseRun(
 						[active],
-						{ preset: 'c585f251' },
+						{ names: ['c585f251'] },
 						'tail',
 						false,
 						[],
@@ -158,7 +158,7 @@ describe('running session selection', () => {
 					const result = yield* Effect.exit(
 						chooseRun(
 							[],
-							{ preset: 'c585f251' },
+							{ names: ['c585f251'] },
 							'tail',
 							false,
 							[],
@@ -183,7 +183,7 @@ describe('running session selection', () => {
 					const first = run('c585f251-a000-0000-0000-000000000000');
 					const second = run('c585f251-b000-0000-0000-000000000000');
 					const result = yield* Effect.exit(
-						chooseRun([first, second], { preset: 'c585f251' }, 'stop', false),
+						chooseRun([first, second], { names: ['c585f251'] }, 'stop', false),
 					);
 					if (Exit.isFailure(result)) {
 						const message = String(Cause.squash(result.cause));
@@ -209,7 +209,7 @@ describe('running session selection', () => {
 					const all = [older, newer, run('active')];
 					const active = yield* chooseRun(
 						all,
-						{ preset: 'oagent/default' },
+						{ names: ['oagent/default'] },
 						'tail',
 						false,
 						[],
@@ -218,7 +218,7 @@ describe('running session selection', () => {
 					expect(active.runId).toBe('active');
 					const recent = yield* chooseRun(
 						[],
-						{ preset: 'oagent/default' },
+						{ names: ['oagent/default'] },
 						'tail',
 						false,
 						[],
@@ -257,14 +257,14 @@ describe('running session selection', () => {
 							run('stale-2', 'oagent', 'failed'),
 							run('active-1'),
 						],
-						{ project: 'oagent', preset: 'oagent/default', service: 'engine' },
+						{ project: 'oagent', names: ['oagent/default'] },
 						'tail',
 						true,
 					).pipe(Effect.timeout('1 second'));
 					expect(selected.runId).toBe('active-1');
 					const services = yield* chooseServices(
 						selected,
-						{ service: 'engine' },
+						{ names: ['engine'] },
 						'tail',
 						true,
 					);
@@ -306,7 +306,7 @@ describe('running session selection', () => {
 					}
 					const selected = yield* chooseRun(
 						[run('first-1'), run('second-2')],
-						{ preset: 'oagent/default', runId: 'second' },
+						{ names: ['oagent/default'], runId: 'second' },
 						'tail',
 						false,
 					);
@@ -344,7 +344,7 @@ describe('running session selection', () => {
 				const result = yield* Effect.exit(
 					chooseRun(
 						[run('old', 'oagent', 'exited'), run('live', 'other')],
-						{ preset: 'oagent/default' },
+						{ names: ['oagent/default'] },
 						'attach',
 						false,
 					),
@@ -365,7 +365,7 @@ describe('running session selection', () => {
 			Effect.gen(function* () {
 				const selected = yield* chooseRun(
 					[run('elsewhere')],
-					{ project: 'oagent', preset: 'default' },
+					{ project: 'oagent', names: ['default'] },
 					'tail',
 					false,
 					[],
@@ -383,7 +383,7 @@ describe('running session selection', () => {
 					canonicalCwd: '/work/other-checkout',
 				};
 				for (const options of [
-					{ preset: 'oagent/default' },
+					{ names: ['oagent/default'] },
 					{ project: 'oagent' },
 				]) {
 					const result = yield* Effect.exit(
@@ -415,7 +415,7 @@ describe('running session selection', () => {
 				const result = yield* Effect.exit(
 					chooseRun(
 						[],
-						{ preset: 'oagent/default' },
+						{ names: ['oagent/default'] },
 						'tail',
 						false,
 						[],
@@ -467,9 +467,9 @@ describe('running session selection', () => {
 							expect(message).toContain(`devsess ${command} 0079e20e`);
 						}
 						for (const options of [
-							{ preset: 'mockingbird/default' },
+							{ names: ['mockingbird/default'] },
 							{ project: 'mockingbird' },
-							{ preset: '0079e20e' },
+							{ names: ['0079e20e'] },
 						]) {
 							const selected = yield* chooseRun(
 								[elsewhere, another],
@@ -535,7 +535,7 @@ describe('running session selection', () => {
 			Effect.gen(function* () {
 				const selected = yield* chooseRun(
 					[run('other-run', 'other'), run('oagent-run')],
-					{ project: 'oagent', preset: 'default' },
+					{ project: 'oagent', names: ['default'] },
 					'tail',
 					true,
 				).pipe(Effect.timeout('1 second'));
@@ -553,7 +553,7 @@ describe('running session selection', () => {
 							},
 						],
 					},
-					{ service: 'engine' },
+					{ names: ['engine'] },
 					'tail',
 					true,
 				).pipe(Effect.timeout('1 second'));
@@ -589,12 +589,8 @@ describe('running session selection', () => {
 					);
 					if (Exit.isFailure(result)) {
 						const message = String(Cause.squash(result.cause));
-						expect(message).toContain(
-							'devsess attach oagent/default --service engine',
-						);
-						expect(message).toContain(
-							'devsess attach oagent/default --service web',
-						);
+						expect(message).toContain('devsess attach oagent/engine');
+						expect(message).toContain('devsess attach oagent/web');
 					} else expect.fail('Expected a service selection error');
 					const qualified = yield* Effect.exit(
 						chooseServices(
@@ -606,7 +602,7 @@ describe('running session selection', () => {
 					);
 					if (Exit.isFailure(qualified))
 						expect(String(Cause.squash(qualified.cause))).toContain(
-							'devsess tail oagent/default --run c585f251 --service engine',
+							'devsess tail oagent/engine --run c585f251',
 						);
 					else expect.fail('Expected a service selection error');
 					const tail = yield* Effect.exit(

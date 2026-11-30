@@ -59,15 +59,19 @@ export const formatPresetList = (
 	}
 	lines.push('Presets:');
 	for (const candidate of resolved.candidates) {
+		const project = resolved.projects.find(
+			(matched) => matched.projectName === candidate.projectName,
+		);
+		if (project === undefined) continue;
 		const running =
 			Option.isSome(runs) &&
 			isRunning(runs.value, candidate.projectName, candidate.presetName);
 		lines.push(
-			`  ${candidate.projectName}/${candidate.presetName}${running ? ' [running]' : ''}${candidate.preset.awaitPublish === true ? ' [awaitPublish]' : ''}`,
+			`  ${candidate.projectName}/${candidate.presetName}${running ? ' [running]' : ''}`,
 		);
-		for (const service of toServices(candidate.preset, resolved.invocation))
+		for (const service of toServices(project, candidate.preset))
 			lines.push(
-				`    ${service.name}: ${service.command} (cwd: ${service.cwd})`,
+				`    ${service.name}: ${service.command} (cwd: ${service.cwd})${service.awaitPublish ? ' [ready: publish]' : ''}`,
 			);
 	}
 	if (resolved.candidates.length === 1) {

@@ -14,10 +14,10 @@ const project = (projectName: string) => ({
 	projectName,
 	project: {
 		matcher: { type: 'path' as const, path: `/tmp/${projectName}` },
-		presets: {
-			dev: { services: { web: { command: 'bun dev' } } },
-		},
+		services: { web: { command: 'bun dev' } },
+		presets: { dev: ['web'] as const },
 	},
+	projectRoot: `/tmp/${projectName}`,
 });
 
 describe('CLI command selection', () => {
