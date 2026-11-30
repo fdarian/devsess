@@ -25,7 +25,7 @@ import { captureInvocation } from '../project-matching';
 import { RunResponseSchema } from '../protocol';
 import { isRunActive, type RunRecord } from '../registry';
 import { shortRunId } from '../run-id';
-import { runSelectsNames } from '../selection';
+import { runConfiguresName, runSelectsNames } from '../selection';
 import { selfInvocationArguments, stableExecPath } from '../self-invocation';
 
 export class CommandError extends Schema.TaggedError<CommandError>()(
@@ -332,7 +332,9 @@ const chooseRunFor = (
 		positional !== undefined &&
 		!knownRuns.some(
 			(run) =>
-				inProject(run) && runSelectsNames(run, [positional]) !== undefined,
+				inProject(run) &&
+				(runSelectsNames(run, [positional]) !== undefined ||
+					runConfiguresName(run, positional)),
 		) &&
 		knownRuns.some((run) => inProject(run) && run.runId.startsWith(positional))
 			? positional

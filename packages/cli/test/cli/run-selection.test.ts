@@ -120,6 +120,49 @@ describe('running session selection', () => {
 	);
 
 	it.live(
+		'never reads a configured service or preset name as a run ID prefix',
+		() =>
+			testSelection(
+				Effect.gen(function* () {
+					const base = run('db3f0000-0000-0000-0000-000000000000');
+					const target = {
+						...base,
+						configSnapshot: {
+							projectName: 'oagent',
+							projectRoot: '/work/oagent',
+							project: {
+								matcher: { type: 'path', path: '/work/oagent' },
+								services: {
+									db: { command: 'bun db' },
+									engine: { command: 'bun dev' },
+								},
+								presets: { dbs: ['db'] },
+							},
+						},
+					};
+					for (const name of ['db', 'dbs']) {
+						const error = yield* chooseRun(
+							[target],
+							{ names: [name] },
+							'stop',
+							false,
+							[target],
+						).pipe(Effect.flip);
+						expect(error.message).toContain(`Nothing running matches ${name}`);
+					}
+					const byId = yield* chooseRun(
+						[target],
+						{ names: ['db3f'] },
+						'stop',
+						false,
+						[target],
+					);
+					expect(byId.runId).toBe(target.runId);
+				}),
+			),
+	);
+
+	it.live(
 		'uses a positional ID to replay a finished run if no active ID matches',
 		() =>
 			testSelection(

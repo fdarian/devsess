@@ -172,6 +172,17 @@ export const runSelectsNames = (
 	return uniqueSorted(selected);
 };
 
+/** Whether `name` is a service or preset in the config snapshot the run was started with, whether or not the run contains it. */
+export const runConfiguresName = (run: RunRecord, name: string) => {
+	const snapshot = Schema.decodeUnknownOption(RunConfigSnapshotSchema)(
+		run.configSnapshot,
+	);
+	return (
+		Option.isSome(snapshot) &&
+		expandName(snapshot.value.project, name) !== undefined
+	);
+};
+
 /** The config the run was started with, which the daemon needs to map a directory to a service. */
 export const decodeRunSnapshot = (run: RunRecord) =>
 	Schema.decodeUnknownEffect(RunConfigSnapshotSchema)(run.configSnapshot).pipe(
