@@ -1,5 +1,15 @@
 # devsess
 
+## 0.8.0
+
+### Minor Changes
+
+- b31553a: `awaitRunning` starts configured services on demand under the devsess daemon (requires the matching `@devsess/cli`).
+
+### Patch Changes
+
+- b31553a: Async `ctx.publishRunning` now reports readiness to the devsess daemon, as the Effect `publishRunning` already did.
+
 ## 0.7.0
 
 ### Minor Changes
