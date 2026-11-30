@@ -137,6 +137,28 @@ describe('CLI configuration', () => {
 			}),
 	);
 
+	it.effect('shows the new shape for awaitPublish on a project service', () =>
+		Effect.gen(function* () {
+			const exit = yield* Effect.exit(
+				decodeConfig(
+					JSON.stringify({
+						projects: {
+							alpha: {
+								matcher: { type: 'path', path: '/work/alpha' },
+								services: { web: { command: 'bun dev', awaitPublish: true } },
+								presets: { dev: ['web'] },
+							},
+						},
+					}),
+				),
+			);
+			const message = String(exit);
+			expect(message).toContain('ConfigError');
+			expect(message).toContain('old shape');
+			expect(message).toContain('"ready": "publish"');
+		}),
+	);
+
 	it.effect(
 		'decodes the minimal global config and preserves optional service cwd',
 		() =>

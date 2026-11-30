@@ -91,14 +91,18 @@ const newShapeExample = JSON.stringify(
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
-/** Only recognizes the pre-`services` shape; anything else is left to schema validation. */
-const hasLegacyPreset = (document: unknown) => {
+/** Only recognizes the pre-`ready` shapes; anything else is left to schema validation. */
+const hasLegacyShape = (document: unknown) => {
 	if (!isRecord(document) || !isRecord(document.projects)) return false;
 	return Object.values(document.projects).some(
 		(project) =>
 			isRecord(project) &&
-			isRecord(project.presets) &&
-			Object.values(project.presets).some((preset) => isRecord(preset)),
+			((isRecord(project.presets) &&
+				Object.values(project.presets).some((preset) => isRecord(preset))) ||
+				(isRecord(project.services) &&
+					Object.values(project.services).some(
+						(service) => isRecord(service) && 'awaitPublish' in service,
+					))),
 	);
 };
 
@@ -133,9 +137,9 @@ export const decodeConfig = (content: string) =>
 		const document = yield* Schema.decodeUnknownEffect(
 			Schema.fromJsonString(Schema.Unknown),
 		)(content);
-		if (hasLegacyPreset(document))
+		if (hasLegacyShape(document))
 			return yield* new ConfigError({
-				message: `This config uses the old shape, where each preset holds its own \`services\` and \`awaitPublish\`. Services now live at the project level, and a preset is a list of service names. Use \`ready: "publish"\` on a service that calls publishRunning:\n${newShapeExample}`,
+				message: `This config uses the old shape: a preset that holds its own \`services\`, or \`awaitPublish\` on a preset or service. Services now live at the project level, a preset is a list of service names, and \`awaitPublish\` is replaced by \`ready: "publish"\` on a service that calls publishRunning:\n${newShapeExample}`,
 			});
 		return yield* Schema.decodeUnknownEffect(ConfigJsonSchema, {
 			onExcessProperty: 'error',
