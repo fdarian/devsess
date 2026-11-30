@@ -40,6 +40,10 @@ const READ_ONLY_METHODS: ReadonlySet<DaemonRequest['method']> = new Set([
 export const isReadOnlyRequest = (incoming: DaemonRequest) =>
 	READ_ONLY_METHODS.has(incoming.method);
 
+/** Requests held open until something else happens; they must not occupy a worker, or the `publish` they wait for could never run. */
+export const isLongLivedRequest = (incoming: DaemonRequest) =>
+	incoming.method === 'awaitService';
+
 export type ClientRequestMessage = {
 	readonly _tag: 'request';
 	readonly incoming: DaemonRequest | string;
@@ -98,6 +102,12 @@ export const makeRequestDispatcher = (options: {
 	readonly memorySample?: ReturnType<typeof makeMemorySampler>;
 	readonly info?: () => Effect.Effect<unknown, unknown, FileSystem | Path>;
 	readonly requestShutdown?: Effect.Effect<void>;
+	readonly awaitService?: (
+		params: Extract<
+			DaemonRequest,
+			{ readonly method: 'awaitService' }
+		>['params'],
+	) => Effect.Effect<unknown, unknown, FileSystem | Path | Scope>;
 	readonly reply: (
 		socket: Socket,
 		requestId: string,
@@ -202,6 +212,12 @@ export const makeRequestDispatcher = (options: {
 					).pipe(Effect.as({}));
 				}),
 			);
+		if (incoming.method === 'awaitService')
+			return options.awaitService === undefined
+				? Effect.fail(
+						new DaemonError({ message: 'awaitService is unavailable' }),
+					)
+				: options.awaitService(incoming.params);
 		if (incoming.method === 'startRun')
 			return options.runStart.startRun(incoming).pipe(
 				Effect.tap(() => bestEffortPrune(options.registry)),

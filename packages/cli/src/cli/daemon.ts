@@ -21,6 +21,7 @@ import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
 import devsessPackageJson from '../../package.json' with { type: 'json' };
+import { makeAwaitService } from './await-service';
 import { removeOwnPidfile, writeDaemonPidfile } from './bootstrap';
 import {
 	DaemonAlreadyRunning,
@@ -40,9 +41,10 @@ import {
 	PROTOCOL_VERSION,
 	splitFrames,
 } from './protocol';
-import { bestEffortPrune, Registry } from './registry';
+import { bestEffortPrune, observeRegistry, Registry } from './registry';
 import {
 	type ClientRequestMessage,
+	isLongLivedRequest,
 	isReadOnlyRequest,
 	type LifecycleMessage,
 	makeRequestDispatcher,
@@ -291,7 +293,7 @@ export const makeDaemon = (options: {
 			return yield* new DaemonError({
 				message: 'Could not determine the daemon script path',
 			});
-		const registry = yield* Registry;
+		const registry = observeRegistry(yield* Registry);
 		const logs = yield* Logs;
 		const processes = yield* Processes;
 		const daemonIdentity = yield* processes.capture(process.pid);
@@ -442,6 +444,7 @@ export const makeDaemon = (options: {
 					pid,
 				}),
 		});
+		const awaiting = makeAwaitService({ registry, terminals, runStart });
 		const dispatcher = makeRequestDispatcher({
 			registry,
 			terminals,
@@ -454,9 +457,23 @@ export const makeDaemon = (options: {
 			runStop,
 			info,
 			requestShutdown,
+			awaitService: awaiting.awaitService,
 			reply,
 			fail,
 		});
+		const services = yield* Effect.context<FileSystem | Path | Scope>();
+		/** Runs beside the serial request worker; the fiber is interrupted when its client disconnects. */
+		const longLived = new Map<
+			ClientRequestMessage,
+			Fiber.Fiber<void, unknown>
+		>();
+		const forkLongLived = (message: ClientRequestMessage) => {
+			const fiber = Effect.runForkWith(services)(
+				dispatcher.handleClient(message),
+			);
+			longLived.set(message, fiber);
+			fiber.addObserver(() => longLived.delete(message));
+		};
 		yield* serviceState.reconcile;
 		yield* bestEffortPrune(registry);
 		/** One failed step must not end its loop, or nothing behind it would ever run. */
@@ -530,6 +547,11 @@ export const makeDaemon = (options: {
 			});
 			let remainder = '';
 			const decoder = new StringDecoder('utf8');
+			socket.on('close', () => {
+				for (const [message, fiber] of longLived) {
+					if (message.socket === socket) Effect.runFork(Fiber.interrupt(fiber));
+				}
+			});
 			socket.on('data', (chunk) => {
 				const state = sockets.get(socket);
 				if (state === undefined || state.closed) return;
@@ -558,6 +580,11 @@ export const makeDaemon = (options: {
 								{ ...message, incoming: decoded.value },
 								readQueue,
 							);
+						else if (
+							Exit.isSuccess(decoded) &&
+							isLongLivedRequest(decoded.value)
+						)
+							forkLongLived({ ...message, incoming: decoded.value });
 						else enqueueRequest(message);
 					}
 				}
@@ -590,6 +617,21 @@ export const makeDaemon = (options: {
 				);
 				yield* Fiber.interrupt(requestWorker);
 				yield* Fiber.interrupt(lifecycleWorker);
+				const abandoned = [...longLived.entries()];
+				yield* Effect.forEach(
+					abandoned,
+					([, fiber]) => Fiber.interrupt(fiber),
+					{
+						discard: true,
+					},
+				);
+				yield* Effect.forEach(
+					abandoned,
+					([message]) => rejectRequest(message),
+					{
+						discard: true,
+					},
+				);
 				yield* Effect.forEach(readWorkers, Fiber.interrupt, { discard: true });
 				const unanswered = [
 					...(yield* Queue.clear(requestQueue)),
@@ -694,6 +736,15 @@ export const makeDaemon = (options: {
 			request: (incoming: DaemonRequest) =>
 				Effect.gen(function* () {
 					const response = yield* Deferred.make<unknown, DaemonError>();
+					if (isLongLivedRequest(incoming)) {
+						forkLongLived({
+							_tag: 'request',
+							incoming,
+							socket: undefined,
+							reply: response,
+						});
+						return yield* Deferred.await(response);
+					}
 					const offered = yield* Queue.offer(
 						isReadOnlyRequest(incoming) ? readQueue : requestQueue,
 						{

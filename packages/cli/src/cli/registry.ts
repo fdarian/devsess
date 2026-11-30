@@ -292,3 +292,32 @@ export type RegistryService = Context.Service.Shape<typeof Registry>;
 
 export const bestEffortPrune = (registry: RegistryService) =>
 	registry.prune.pipe(Effect.catch((cause) => Effect.logError(cause)));
+
+export type ObservableRegistry = RegistryService & {
+	/** Calls `listener` synchronously after every `replace`, and returns the function that unsubscribes it. */
+	readonly subscribe: (listener: (run: RunRecord) => void) => () => void;
+};
+
+/** The registry is the one place every service state change passes through, so it is also where waiters learn of them. */
+export const observeRegistry = (
+	registry: RegistryService,
+): ObservableRegistry => {
+	const listeners = new Set<(run: RunRecord) => void>();
+	return {
+		...registry,
+		replace: (run) =>
+			registry.replace(run).pipe(
+				Effect.tap((stored) =>
+					Effect.sync(() => {
+						for (const listener of [...listeners]) listener(stored);
+					}),
+				),
+			),
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+};

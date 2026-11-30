@@ -1,3 +1,4 @@
+import { isAbsolute } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { Identifier } from './identifiers';
 import { RunRecordSchema, ServiceRecordSchema } from './registry';
@@ -79,6 +80,26 @@ export const UnpublishRequest = Schema.Struct({
 		instanceId: Schema.optionalKey(Identifier),
 	}),
 });
+export const AwaitServiceRequest = Schema.Struct({
+	version: Schema.Literal(PROTOCOL_VERSION),
+	requestId: Identifier,
+	method: Schema.Literal('awaitService'),
+	params: Schema.Struct({
+		runId: Identifier,
+		service: Identifier,
+		instanceId: Schema.optionalKey(Identifier),
+		dir: Schema.NonEmptyString.check(
+			Schema.makeFilter((dir) => isAbsolute(dir), {
+				message: 'dir must be an absolute path',
+			}),
+		),
+	}),
+});
+export const AwaitServiceResult = Schema.Union([
+	Schema.Struct({ _tag: Schema.Literal('published'), value: Schema.Json }),
+	Schema.Struct({ _tag: Schema.Literal('notConfigured') }),
+]);
+export type AwaitServiceResult = typeof AwaitServiceResult.Type;
 export const InfoRequest = Schema.Struct({
 	version: Schema.Literal(PROTOCOL_VERSION),
 	requestId: Identifier,
@@ -202,6 +223,7 @@ export const DaemonRequest = Schema.Union([
 	GetRunRequest,
 	PublishRequest,
 	UnpublishRequest,
+	AwaitServiceRequest,
 	InfoRequest,
 	ShutdownRequest,
 	StopRunRequest,

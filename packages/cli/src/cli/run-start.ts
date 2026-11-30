@@ -14,6 +14,7 @@ import {
 	type RegistryService,
 	type RunRecord,
 } from './registry';
+import { decodeRunSnapshot, resolveServiceCwd } from './selection';
 import {
 	aggregateState,
 	type LiveService,
@@ -23,6 +24,11 @@ import {
 
 const parseShellCommand = (command: string) =>
 	['/bin/sh', ['-c', command]] as const;
+
+type ServiceToAdd = Extract<
+	DaemonRequest,
+	{ readonly method: 'startRun' }
+>['params']['services'][number];
 
 export type RunStart = ReturnType<typeof makeRunStart>;
 
@@ -120,13 +126,18 @@ export const makeRunStart = (options: {
 			),
 		);
 	};
-	/** Adds the requested services that are not running to a live run and leaves the running ones alone. */
-	const growRun = (
+	/** Adds the services that are not running to a live run and leaves the running ones alone. */
+	const addServices = (
 		run: RunRecord,
-		request: Extract<DaemonRequest, { readonly method: 'startRun' }>,
+		requested: ReadonlyArray<ServiceToAdd>,
+		addition: {
+			readonly configSnapshot: RunRecord['configSnapshot'];
+			readonly environment: Readonly<Record<string, string>>;
+			readonly startedBy?: string;
+		},
 	) =>
 		Effect.gen(function* () {
-			const stopping = request.params.services.find((service) =>
+			const stopping = requested.find((service) =>
 				run.services.some(
 					(candidate) =>
 						candidate.name === service.name && candidate.state === 'stopping',
@@ -136,7 +147,7 @@ export const makeRunStart = (options: {
 				return yield* new DaemonError({
 					message: `Service ${stopping.name} in run ${run.runId} is still stopping`,
 				});
-			const added = request.params.services.filter(
+			const added = requested.filter(
 				(service) =>
 					!run.services.some(
 						(candidate) =>
@@ -152,12 +163,15 @@ export const makeRunStart = (options: {
 					command: service.command,
 					cwd: service.cwd,
 					awaitPublish: service.awaitPublish,
+					...(addition.startedBy === undefined
+						? {}
+						: { startedBy: addition.startedBy }),
 					state: 'starting' as const,
 				})),
 			];
 			const grown = yield* options.registry.replace({
 				...run,
-				configSnapshot: request.params.configSnapshot,
+				configSnapshot: addition.configSnapshot,
 				services,
 				state: aggregateState(services),
 			});
@@ -169,8 +183,16 @@ export const makeRunStart = (options: {
 						`--- devsess: restarted ${service.name} ---\n`,
 					);
 			}
-			options.environments.set(run.runId, request.params.environment);
-			return yield* spawnAll(grown, addedNames, request.params.environment);
+			options.environments.set(run.runId, addition.environment);
+			return yield* spawnAll(grown, addedNames, addition.environment);
+		});
+	const growRun = (
+		run: RunRecord,
+		request: Extract<DaemonRequest, { readonly method: 'startRun' }>,
+	) =>
+		addServices(run, request.params.services, {
+			configSnapshot: request.params.configSnapshot,
+			environment: request.params.environment,
 		});
 	const startRun = (
 		request: Extract<DaemonRequest, { readonly method: 'startRun' }>,
@@ -258,6 +280,54 @@ export const makeRunStart = (options: {
 				Effect.tapError(() =>
 					Effect.sync(() => options.environments.delete(run.runId)),
 				),
+			);
+		}).pipe((effect) => startLock.withPermit(effect), Effect.uninterruptible);
+	/** Starts a configured service in a live run on behalf of another service, through the same lock as `startRun`. */
+	const addService = (request: {
+		readonly runId: string;
+		readonly serviceName: string;
+		readonly startedBy: string;
+	}) =>
+		Effect.gen(function* () {
+			const run = yield* options.registry.get(request.runId);
+			const current = run.services.find(
+				(candidate) => candidate.name === request.serviceName,
+			);
+			if (current?.state === 'orphaned')
+				return yield* new DaemonError({
+					message: `Service ${request.serviceName} in run ${run.runId} is orphaned; run \`devsess stop ${run.runId} --force\` to clear it`,
+				});
+			const environment = options.environments.get(run.runId);
+			if (environment === undefined)
+				return yield* new DaemonError({
+					message: `Run ${run.runId} was started by a previous daemon; stop it and start it again.`,
+				});
+			const snapshot = yield* decodeRunSnapshot(run);
+			const configured = Object.hasOwn(
+				snapshot.project.services,
+				request.serviceName,
+			)
+				? snapshot.project.services[request.serviceName]
+				: undefined;
+			if (configured === undefined)
+				return yield* new DaemonError({
+					message: `Service ${request.serviceName} is not configured in project ${snapshot.projectName}`,
+				});
+			return yield* addServices(
+				run,
+				[
+					{
+						name: request.serviceName,
+						command: configured.command,
+						cwd: resolveServiceCwd(configured, snapshot.projectRoot),
+						awaitPublish: configured.ready === 'publish',
+					},
+				],
+				{
+					configSnapshot: run.configSnapshot,
+					environment,
+					startedBy: request.startedBy,
+				},
 			);
 		}).pipe((effect) => startLock.withPermit(effect), Effect.uninterruptible);
 	const spawnService = (
@@ -384,5 +454,5 @@ export const makeRunStart = (options: {
 				options.onExited(address, observedExit, terminal.pid);
 			}
 		});
-	return { startRun, spawnService };
+	return { startRun, addService, spawnService };
 };

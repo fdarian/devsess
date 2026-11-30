@@ -1,11 +1,12 @@
 import { isAbsolute, resolve } from 'node:path';
-import { Option, Schema } from 'effect';
+import { Effect, Option, Schema } from 'effect';
 import {
 	type ConfigPreset,
 	type ConfigProject,
 	type ConfigService,
 	RunConfigSnapshotSchema,
 } from './config';
+import { DaemonError } from './daemon-errors';
 import type { MatchedProject } from './project-matching';
 import type { RunRecord } from './registry';
 
@@ -170,3 +171,15 @@ export const runSelectsNames = (
 	}
 	return uniqueSorted(selected);
 };
+
+/** The config the run was started with, which the daemon needs to map a directory to a service. */
+export const decodeRunSnapshot = (run: RunRecord) =>
+	Schema.decodeUnknownEffect(RunConfigSnapshotSchema)(run.configSnapshot).pipe(
+		Effect.mapError(
+			(cause) =>
+				new DaemonError({
+					message: `Run ${run.runId} has no usable config snapshot; stop it and start it again`,
+					cause,
+				}),
+		),
+	);
