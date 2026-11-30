@@ -51,6 +51,18 @@ export const makeRunStart = (options: {
 	) => void;
 }) => {
 	const startLock = Semaphore.makeUnsafe(1);
+	/** Refreshing a record marks any process it can still find as an orphan, which is wrong for a service this daemon is running. */
+	const isOwnedByThisDaemon = (
+		run: RunRecord,
+		service: RunRecord['services'][number],
+	) => {
+		if (!isActive(service.state)) return false;
+		if (service.process === undefined) return true;
+		const live = options.terminals.get(
+			serviceKey({ runId: run.runId, serviceName: service.name }),
+		);
+		return live !== undefined && live.exit === undefined;
+	};
 	const spawnAll = (
 		run: RunRecord,
 		names: ReadonlySet<string>,
@@ -175,10 +187,12 @@ export const makeRunStart = (options: {
 				const refreshedServices = yield* Effect.forEach(
 					candidate.services,
 					(service) =>
-						options.serviceState.refreshServiceRecord(
-							service,
-							service.state === 'failed' || service.state === 'exited',
-						),
+						isOwnedByThisDaemon(candidate, service)
+							? Effect.succeed(service)
+							: options.serviceState.refreshServiceRecord(
+									service,
+									service.state === 'failed' || service.state === 'exited',
+								),
 				);
 				const refreshed = {
 					...candidate,

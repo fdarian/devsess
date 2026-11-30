@@ -200,35 +200,33 @@ describe('Registry', () => {
 		expect(refreshService(service, 'dead').signal).toBeUndefined();
 	});
 
-	it.effect(
-		'atomically reserves the project, preset, and checkout identity',
-		() =>
-			runTest(
-				Effect.gen(function* () {
-					const dataDirectory = yield* makeTempDir;
-					const path = yield* Path;
-					const registry = yield* Registry.pipe(
-						Effect.provide(
-							Registry.layer({
-								dataDirectory,
-								logsDirectory: path.join(dataDirectory, 'logs'),
-							}),
-						),
-					);
-					const exit = yield* Effect.exit(
-						Effect.all(
-							[registry.reserve(run('first')), registry.reserve(run('second'))],
-							{ concurrency: 'unbounded' },
-						),
-					);
-					expect(exit._tag).toBe('Failure');
-					expect((yield* registry.list).map((record) => record.runId)).toEqual([
-						'first',
-					]);
-				}),
-			),
+	it.effect('atomically reserves the project and checkout identity', () =>
+		runTest(
+			Effect.gen(function* () {
+				const dataDirectory = yield* makeTempDir;
+				const path = yield* Path;
+				const registry = yield* Registry.pipe(
+					Effect.provide(
+						Registry.layer({
+							dataDirectory,
+							logsDirectory: path.join(dataDirectory, 'logs'),
+						}),
+					),
+				);
+				const exit = yield* Effect.exit(
+					Effect.all(
+						[registry.reserve(run('first')), registry.reserve(run('second'))],
+						{ concurrency: 'unbounded' },
+					),
+				);
+				expect(exit._tag).toBe('Failure');
+				expect((yield* registry.list).map((record) => record.runId)).toEqual([
+					'first',
+				]);
+			}),
+		),
 	);
-	it.effect('allows the same project and preset in another checkout', () =>
+	it.effect('allows the same project in another checkout', () =>
 		runTest(
 			Effect.gen(function* () {
 				const dataDirectory = yield* makeTempDir;
@@ -252,6 +250,33 @@ describe('Registry', () => {
 				]);
 			}),
 		),
+	);
+
+	it.effect(
+		'reads a record persisted with a preset name by an older version',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const dataDirectory = yield* makeTempDir;
+					const path = yield* Path;
+					const fileSystem = yield* FileSystem;
+					yield* fileSystem.writeFileString(
+						path.join(dataDirectory, 'running.json'),
+						JSON.stringify([{ ...run('legacy'), presetName: 'dev' }]),
+					);
+					const registry = yield* Registry.pipe(
+						Effect.provide(
+							Registry.layer({
+								dataDirectory,
+								logsDirectory: path.join(dataDirectory, 'logs'),
+							}),
+						),
+					);
+					const legacy = yield* registry.get('legacy');
+					expect(legacy.runId).toBe('legacy');
+					expect('presetName' in legacy).toBe(false);
+				}),
+			),
 	);
 });
 
