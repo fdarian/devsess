@@ -220,6 +220,24 @@ describe('CLI status formatting', () => {
 		);
 	});
 
+	it('labels on-demand services with the service that started them', () => {
+		const record = run('demand-run', 'oagent', 'running');
+		const web = record.services[0];
+		if (web === undefined) return expect.fail('Missing service fixture');
+		const engine = { ...web, name: 'engine', startedBy: 'web' };
+		expect(formatService(engine)).toBe(
+			'  engine (started by web): running — bun run dev (cwd: /work/oagent)',
+		);
+		expect(formatService(web)).toBe(
+			'  web: running — bun run dev (cwd: /work/oagent)',
+		);
+		expect(
+			formatStatus([{ ...record, services: [web, engine] }], true),
+		).toContain(
+			'  engine (started by web): running — bun run dev (cwd: /work/oagent)',
+		);
+	});
+
 	it('details the current project and summarizes other running projects', () => {
 		const local = run('local-run', 'oagent', 'running');
 		const other = run('other-run', 'mockingbird', 'running');

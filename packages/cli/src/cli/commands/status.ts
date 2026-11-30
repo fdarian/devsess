@@ -62,7 +62,11 @@ export const formatService = (service: ServiceResponse) => {
 		isActive(service.state) && service.memoryBytes !== undefined
 			? ` ${formatMemory(service.memoryBytes)}`
 			: '';
-	return `  ${service.name}: ${state}${readiness}${pid}${memory}${exit}${signal} — ${service.command} (cwd: ${service.cwd})${value}`;
+	const name =
+		service.startedBy === undefined
+			? service.name
+			: `${service.name} (started by ${service.startedBy})`;
+	return `  ${name}: ${state}${readiness}${pid}${memory}${exit}${signal} — ${service.command} (cwd: ${service.cwd})${value}`;
 };
 
 const formatChild = (child: ServiceChild) => {
