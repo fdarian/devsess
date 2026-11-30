@@ -8,6 +8,8 @@ import { awaitRunning, DevSessions } from '../../../devsess/dist/index.js';
 const program = Effect.gen(function* () {
 	const value = yield* awaitRunning('../provider');
 	writeFileSync('consumer-result.json', JSON.stringify({ value }));
+	// Effect.never does not keep Node alive under runPromise; without a handle the process exits 0.
+	setInterval(() => {}, 60_000);
 	yield* Effect.never;
 });
 

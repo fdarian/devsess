@@ -3,7 +3,7 @@ import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
-import { Deferred, Effect, Layer, Schema } from 'effect';
+import { Deferred, Effect, Fiber, Layer, Schema } from 'effect';
 import { Daemon, makeDaemon } from '../../src/cli/daemon';
 import { Logs } from '../../src/cli/logs';
 import { Processes } from '../../src/cli/processes';
@@ -18,6 +18,8 @@ import { makeTempDir } from '../support/temp-dir';
 
 const RUN_ID = 'run';
 const idle = `${process.execPath} -e 'setTimeout(() => {}, 30000)'`;
+/** Takes a second and a half to stop, long enough for a request to arrive while the stop is in flight. */
+const slowToStop = `trap 'sleep 1.5; exit 0' TERM; sleep 30 & wait`;
 const exitsSoon = `${process.execPath} -e 'setTimeout(() => process.exit(3), 300)'`;
 
 type ServiceConfig = {
@@ -37,14 +39,19 @@ const fixture = (
 			mkdirSync(dirOf(name), { recursive: true });
 		const socketPath = join(root, 'daemon.sock');
 		const services = Object.fromEntries(
-			Object.entries(configured).map(([name, service]) => [
-				name,
-				{
-					command: service.command,
-					cwd: `services/${name}`,
-					...(service.publishes ? { ready: 'publish' as const } : {}),
-				},
-			]),
+			Object.keys(configured).map((name) => {
+				const service = configured[name];
+				if (service === undefined)
+					throw new Error(`Service ${name} is not configured`);
+				return [
+					name,
+					{
+						command: service.command,
+						cwd: `services/${name}`,
+						...(service.publishes ? { ready: 'publish' as const } : {}),
+					},
+				];
+			}),
 		);
 		const startRun = (): DaemonRequest => ({
 			version: 1,
@@ -494,6 +501,168 @@ describe('awaitService', () => {
 							run.services.find((service) => service.name === 'provider')
 								?.startedBy,
 						).toBe('consumer');
+						yield* daemon.request({
+							version: 1,
+							requestId: 'stop',
+							method: 'stopRun',
+							params: { runId: RUN_ID, force: true },
+						});
+					}).pipe(Effect.provide(test.layer));
+				}),
+			),
+		40_000,
+	);
+
+	it.live(
+		'keeps a provider started while another service is being stopped',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const test = yield* fixture(
+						{
+							consumer: { command: idle, publishes: false },
+							slow: { command: slowToStop, publishes: false },
+							provider: { command: idle, publishes: true },
+						},
+						['consumer', 'slow'],
+					);
+					yield* Effect.gen(function* () {
+						const daemon = yield* Daemon;
+						yield* daemon.request(test.startRun());
+						yield* waitForRun(daemon, isRunning('slow'));
+						const stopping = yield* daemon
+							.request({
+								version: 1,
+								requestId: 'stop-slow',
+								method: 'stopServices',
+								params: { runId: RUN_ID, serviceNames: ['slow'] },
+							})
+							.pipe(Effect.forkScoped({ startImmediately: true }));
+						yield* Effect.sleep('300 millis');
+						const request = yield* openRequest(
+							test.socketPath,
+							awaitRequest('consumer', test.dirOf('provider')),
+						);
+						yield* Fiber.join(stopping);
+						yield* waitForRun(daemon, isRunning('provider'));
+						yield* daemon.request(publishRequest('provider', 'http://z'));
+						expect(yield* decodeResult(yield* request.response)).toEqual({
+							_tag: 'published',
+							value: { url: 'http://z' },
+						});
+						yield* daemon.request({
+							version: 1,
+							requestId: 'stop',
+							method: 'stopRun',
+							params: { runId: RUN_ID, force: true },
+						});
+					}).pipe(Effect.provide(test.layer));
+				}),
+			),
+		40_000,
+	);
+
+	it.live(
+		'accepts the publish of a provider that publishes the moment it starts',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const script = fileURLToPath(
+						new URL('../fixtures/early-publish.cjs', import.meta.url),
+					);
+					const test = yield* fixture(
+						{
+							consumer: { command: idle, publishes: false },
+							provider: {
+								command: `${process.execPath} ${script} publish-response.json`,
+								publishes: true,
+							},
+						},
+						['consumer'],
+					);
+					yield* Effect.gen(function* () {
+						const daemon = yield* Daemon;
+						yield* daemon.request(test.startRun());
+						const request = yield* openRequest(
+							test.socketPath,
+							awaitRequest('consumer', test.dirOf('provider')),
+						);
+						expect(
+							yield* decodeResult(
+								yield* request.response.pipe(Effect.timeout('10 seconds')),
+							),
+						).toEqual({
+							_tag: 'published',
+							value: { url: 'http://early.test:4000' },
+						});
+						const responseFile = join(
+							test.dirOf('provider'),
+							'publish-response.json',
+						);
+						yield* Effect.gen(function* () {
+							while (!existsSync(responseFile))
+								yield* Effect.sleep('20 millis');
+						}).pipe(Effect.timeout('5 seconds'));
+						expect(JSON.parse(readFileSync(responseFile, 'utf8')).ok).toBe(
+							true,
+						);
+						yield* daemon.request({
+							version: 1,
+							requestId: 'stop',
+							method: 'stopRun',
+							params: { runId: RUN_ID, force: true },
+						});
+					}).pipe(Effect.provide(test.layer));
+				}),
+			),
+		40_000,
+	);
+
+	it.live(
+		'never serves the value of a provider whose process has exited',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const test = yield* fixture(
+						{
+							consumer: { command: idle, publishes: false },
+							provider: { command: idle, publishes: true },
+						},
+						['consumer', 'provider'],
+					);
+					yield* Effect.gen(function* () {
+						const daemon = yield* Daemon;
+						yield* daemon.request(test.startRun());
+						yield* daemon.request(publishRequest('provider', 'http://old'));
+						const run = yield* waitForRun(daemon, isRunning('provider'));
+						const pid = run.services.find(
+							(service) => service.name === 'provider',
+						)?.process?.pid;
+						if (pid === undefined)
+							return yield* Effect.die('Missing provider pid');
+						process.kill(pid, 'SIGKILL');
+						const request = yield* openRequest(
+							test.socketPath,
+							awaitRequest('consumer', test.dirOf('provider')),
+						);
+						// Whether the daemon had already noticed the exit decides between a respawn and an error; only the stale value is wrong.
+						const publishWhenRespawned = Effect.gen(function* () {
+							while (true) {
+								yield* Effect.sleep('100 millis');
+								yield* daemon
+									.request(publishRequest('provider', 'http://new'))
+									.pipe(Effect.ignore);
+							}
+						});
+						const response = yield* Effect.race(
+							request.response,
+							publishWhenRespawned,
+						).pipe(Effect.timeout('15 seconds'));
+						if (response.ok)
+							expect(yield* decodeResult(response)).toEqual({
+								_tag: 'published',
+								value: { url: 'http://new' },
+							});
 						yield* daemon.request({
 							version: 1,
 							requestId: 'stop',

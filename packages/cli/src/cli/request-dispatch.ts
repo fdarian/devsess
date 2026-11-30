@@ -3,6 +3,7 @@ import { Deferred, Effect, Exit } from 'effect';
 import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
+import type { AwaitServiceStart } from './await-service';
 import { DaemonError, errorMessage } from './daemon-errors';
 import { type ServiceExit, serviceExitCode } from './exit-status';
 import type { LogAddress } from './logs';
@@ -39,10 +40,6 @@ const READ_ONLY_METHODS: ReadonlySet<DaemonRequest['method']> = new Set([
 /** Requests that only read daemon state and change none, so they may run while a mutating request is in flight. */
 export const isReadOnlyRequest = (incoming: DaemonRequest) =>
 	READ_ONLY_METHODS.has(incoming.method);
-
-/** Requests held open until something else happens; they must not occupy a worker, or the `publish` they wait for could never run. */
-export const isLongLivedRequest = (incoming: DaemonRequest) =>
-	incoming.method === 'awaitService';
 
 export type ClientRequestMessage = {
 	readonly _tag: 'request';
@@ -102,12 +99,20 @@ export const makeRequestDispatcher = (options: {
 	readonly memorySample?: ReturnType<typeof makeMemorySampler>;
 	readonly info?: () => Effect.Effect<unknown, unknown, FileSystem | Path>;
 	readonly requestShutdown?: Effect.Effect<void>;
-	readonly awaitService?: (
-		params: Extract<
-			DaemonRequest,
-			{ readonly method: 'awaitService' }
-		>['params'],
-	) => Effect.Effect<unknown, unknown, FileSystem | Path | Scope>;
+	readonly awaiting?: {
+		/** The part of `awaitService` that runs on the request worker. */
+		readonly begin: (
+			params: Extract<
+				DaemonRequest,
+				{ readonly method: 'awaitService' }
+			>['params'],
+		) => Effect.Effect<AwaitServiceStart, unknown, FileSystem | Path | Scope>;
+		/** Runs the rest of a request off the worker, so a held-open wait cannot starve the `publish` it waits for. */
+		readonly detach: (
+			message: ClientRequestMessage,
+			rest: Effect.Effect<void, unknown, FileSystem | Path | Scope>,
+		) => Effect.Effect<void>;
+	};
 	readonly reply: (
 		socket: Socket,
 		requestId: string,
@@ -170,15 +175,17 @@ export const makeRequestDispatcher = (options: {
 			),
 			Effect.asVoid,
 		);
+	const isSocketClosed = (socket: Socket | undefined) => {
+		if (socket === undefined) return false;
+		const state = options.sockets.get(socket);
+		return state === undefined || state.closed;
+	};
 	const processRequest = (
 		incoming: DaemonRequest,
 		socket: Socket | undefined,
 	) => {
-		if (socket !== undefined) {
-			const state = options.sockets.get(socket);
-			if (state === undefined || state.closed)
-				return Effect.fail(new DaemonError({ message: 'Socket is closed' }));
-		}
+		if (isSocketClosed(socket))
+			return Effect.fail(new DaemonError({ message: 'Socket is closed' }));
 		if (incoming.method === 'listRuns')
 			return options.registry.list.pipe(Effect.flatMap(withTelemetry));
 		if (incoming.method === 'getRun')
@@ -213,11 +220,19 @@ export const makeRequestDispatcher = (options: {
 				}),
 			);
 		if (incoming.method === 'awaitService')
-			return options.awaitService === undefined
+			return options.awaiting === undefined
 				? Effect.fail(
 						new DaemonError({ message: 'awaitService is unavailable' }),
 					)
-				: options.awaitService(incoming.params);
+				: options.awaiting
+						.begin(incoming.params)
+						.pipe(
+							Effect.flatMap((started) =>
+								started._tag === 'settled'
+									? Effect.succeed(started.result)
+									: started.wait,
+							),
+						);
 		if (incoming.method === 'startRun')
 			return options.runStart.startRun(incoming).pipe(
 				Effect.tap(() => bestEffortPrune(options.registry)),
@@ -576,6 +591,80 @@ export const makeRequestDispatcher = (options: {
 		}
 		return Effect.void;
 	};
+	const answer = (
+		message: ClientRequestMessage,
+		incoming: DaemonRequest,
+		result: Effect.Effect<unknown, unknown, FileSystem | Path | Scope>,
+	) =>
+		result.pipe(
+			Effect.tap((value) =>
+				message.socket === undefined
+					? Effect.void
+					: options.reply(message.socket, incoming.requestId, value),
+			),
+			Effect.tap((value) =>
+				message.reply === undefined
+					? Effect.void
+					: Deferred.succeed(message.reply, value),
+			),
+			Effect.tap(() =>
+				incoming.method === 'shutdown' && options.requestShutdown !== undefined
+					? options.requestShutdown
+					: Effect.void,
+			),
+			Effect.catch((cause) =>
+				Effect.all(
+					[
+						message.socket === undefined
+							? Effect.void
+							: options.fail(message.socket, incoming.requestId, cause),
+						message.reply === undefined
+							? Effect.void
+							: Deferred.fail(
+									message.reply,
+									new DaemonError({
+										message: errorMessage(cause),
+										cause,
+									}),
+								),
+					],
+					{ discard: true },
+				).pipe(Effect.asVoid),
+			),
+		);
+	/** Everything up to holding the wait open happens here, on the worker that called `handleClient`. */
+	const answerAwaitService = (
+		message: ClientRequestMessage,
+		incoming: Extract<DaemonRequest, { readonly method: 'awaitService' }>,
+	) => {
+		const awaiting = options.awaiting;
+		if (awaiting === undefined)
+			return answer(
+				message,
+				incoming,
+				Effect.fail(
+					new DaemonError({ message: 'awaitService is unavailable' }),
+				),
+			);
+		return Effect.suspend(() =>
+			isSocketClosed(message.socket)
+				? Effect.fail(new DaemonError({ message: 'Socket is closed' }))
+				: awaiting.begin(incoming.params),
+		).pipe(
+			Effect.matchEffect({
+				onFailure: (cause) => answer(message, incoming, Effect.fail(cause)),
+				onSuccess: (started) => {
+					if (started._tag === 'settled')
+						return answer(message, incoming, Effect.succeed(started.result));
+					if (isSocketClosed(message.socket)) return started.cancel;
+					return awaiting.detach(
+						message,
+						answer(message, incoming, started.wait),
+					);
+				},
+			}),
+		);
+	};
 	const handleClient = (message: ClientRequestMessage) => {
 		const decoded =
 			typeof message.incoming === 'string'
@@ -583,43 +672,13 @@ export const makeRequestDispatcher = (options: {
 				: Effect.succeed(message.incoming);
 		return decoded.pipe(
 			Effect.flatMap((incoming) =>
-				Effect.suspend(() => processRequest(incoming, message.socket)).pipe(
-					Effect.tap((result) =>
-						message.socket === undefined
-							? Effect.void
-							: options.reply(message.socket, incoming.requestId, result),
-					),
-					Effect.tap((result) =>
-						message.reply === undefined
-							? Effect.void
-							: Deferred.succeed(message.reply, result),
-					),
-					Effect.tap(() =>
-						incoming.method === 'shutdown' &&
-						options.requestShutdown !== undefined
-							? options.requestShutdown
-							: Effect.void,
-					),
-					Effect.catch((cause) =>
-						Effect.all(
-							[
-								message.socket === undefined
-									? Effect.void
-									: options.fail(message.socket, incoming.requestId, cause),
-								message.reply === undefined
-									? Effect.void
-									: Deferred.fail(
-											message.reply,
-											new DaemonError({
-												message: errorMessage(cause),
-												cause,
-											}),
-										),
-							],
-							{ discard: true },
-						).pipe(Effect.asVoid),
-					),
-				),
+				incoming.method === 'awaitService'
+					? answerAwaitService(message, incoming)
+					: answer(
+							message,
+							incoming,
+							Effect.suspend(() => processRequest(incoming, message.socket)),
+						),
 			),
 			Effect.catch((cause) => {
 				const socket = message.socket;

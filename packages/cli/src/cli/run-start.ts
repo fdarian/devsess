@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit, Semaphore } from 'effect';
+import { Deferred, Effect, Exit } from 'effect';
 import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
@@ -56,7 +56,6 @@ export const makeRunStart = (options: {
 		pid: number,
 	) => void;
 }) => {
-	const startLock = Semaphore.makeUnsafe(1);
 	/** Refreshing a record marks any process it can still find as an orphan, which is wrong for a service this daemon is running. */
 	const isOwnedByThisDaemon = (
 		run: RunRecord,
@@ -281,8 +280,8 @@ export const makeRunStart = (options: {
 					Effect.sync(() => options.environments.delete(run.runId)),
 				),
 			);
-		}).pipe((effect) => startLock.withPermit(effect), Effect.uninterruptible);
-	/** Starts a configured service in a live run on behalf of another service, through the same lock as `startRun`. */
+		}).pipe(Effect.uninterruptible);
+	/** Starts a configured service in a live run on behalf of another service. Like `startRun`, it must run on the daemon's serial request worker: that is what keeps it from racing a stop or restart of the same run. */
 	const addService = (request: {
 		readonly runId: string;
 		readonly serviceName: string;
@@ -329,7 +328,7 @@ export const makeRunStart = (options: {
 					startedBy: request.startedBy,
 				},
 			);
-		}).pipe((effect) => startLock.withPermit(effect), Effect.uninterruptible);
+		}).pipe(Effect.uninterruptible);
 	const spawnService = (
 		run: RunRecord,
 		service: RunRecord['services'][number],

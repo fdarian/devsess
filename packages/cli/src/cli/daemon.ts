@@ -44,7 +44,6 @@ import {
 import { bestEffortPrune, observeRegistry, Registry } from './registry';
 import {
 	type ClientRequestMessage,
-	isLongLivedRequest,
 	isReadOnlyRequest,
 	type LifecycleMessage,
 	makeRequestDispatcher,
@@ -457,7 +456,11 @@ export const makeDaemon = (options: {
 			runStop,
 			info,
 			requestShutdown,
-			awaitService: awaiting.awaitService,
+			awaiting: {
+				begin: awaiting.awaitService,
+				detach: (message, rest) =>
+					Effect.sync(() => forkLongLived(message, rest)),
+			},
 			reply,
 			fail,
 		});
@@ -467,10 +470,11 @@ export const makeDaemon = (options: {
 			ClientRequestMessage,
 			Fiber.Fiber<void, unknown>
 		>();
-		const forkLongLived = (message: ClientRequestMessage) => {
-			const fiber = Effect.runForkWith(services)(
-				dispatcher.handleClient(message),
-			);
+		const forkLongLived = (
+			message: ClientRequestMessage,
+			rest: Effect.Effect<void, unknown, FileSystem | Path | Scope>,
+		) => {
+			const fiber = Effect.runForkWith(services)(rest);
 			longLived.set(message, fiber);
 			fiber.addObserver(() => longLived.delete(message));
 		};
@@ -548,8 +552,10 @@ export const makeDaemon = (options: {
 			let remainder = '';
 			const decoder = new StringDecoder('utf8');
 			socket.on('close', () => {
-				for (const [message, fiber] of longLived) {
-					if (message.socket === socket) Effect.runFork(Fiber.interrupt(fiber));
+				for (const message of longLived.keys()) {
+					const fiber = longLived.get(message);
+					if (message.socket === socket && fiber !== undefined)
+						Effect.runFork(Fiber.interrupt(fiber));
 				}
 			});
 			socket.on('data', (chunk) => {
@@ -580,11 +586,6 @@ export const makeDaemon = (options: {
 								{ ...message, incoming: decoded.value },
 								readQueue,
 							);
-						else if (
-							Exit.isSuccess(decoded) &&
-							isLongLivedRequest(decoded.value)
-						)
-							forkLongLived({ ...message, incoming: decoded.value });
 						else enqueueRequest(message);
 					}
 				}
@@ -617,21 +618,15 @@ export const makeDaemon = (options: {
 				);
 				yield* Fiber.interrupt(requestWorker);
 				yield* Fiber.interrupt(lifecycleWorker);
-				const abandoned = [...longLived.entries()];
+				const abandonedMessages = [...longLived.keys()];
 				yield* Effect.forEach(
-					abandoned,
-					([, fiber]) => Fiber.interrupt(fiber),
-					{
-						discard: true,
-					},
+					[...longLived.values()],
+					(fiber) => Fiber.interrupt(fiber),
+					{ discard: true },
 				);
-				yield* Effect.forEach(
-					abandoned,
-					([message]) => rejectRequest(message),
-					{
-						discard: true,
-					},
-				);
+				yield* Effect.forEach(abandonedMessages, rejectRequest, {
+					discard: true,
+				});
 				yield* Effect.forEach(readWorkers, Fiber.interrupt, { discard: true });
 				const unanswered = [
 					...(yield* Queue.clear(requestQueue)),
@@ -736,15 +731,6 @@ export const makeDaemon = (options: {
 			request: (incoming: DaemonRequest) =>
 				Effect.gen(function* () {
 					const response = yield* Deferred.make<unknown, DaemonError>();
-					if (isLongLivedRequest(incoming)) {
-						forkLongLived({
-							_tag: 'request',
-							incoming,
-							socket: undefined,
-							reply: response,
-						});
-						return yield* Deferred.await(response);
-					}
 					const offered = yield* Queue.offer(
 						isReadOnlyRequest(incoming) ? readQueue : requestQueue,
 						{
