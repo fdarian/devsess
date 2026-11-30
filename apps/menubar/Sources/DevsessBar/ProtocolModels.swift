@@ -46,6 +46,7 @@ struct ServiceRecord: Decodable, Sendable, Identifiable {
     let name: String
     let command: String
     let cwd: String
+    let startedBy: String?
     let state: ServiceState
     let exitCode: Int?
     let signal: Int?
@@ -53,11 +54,13 @@ struct ServiceRecord: Decodable, Sendable, Identifiable {
     let memoryBytes: Double?
 
     init(name: String, command: String, cwd: String, state: ServiceState, exitCode: Int?, signal: Int?,
-         published: Published?, memoryBytes: Double? = nil, children: [ReportedService]? = nil) {
+         published: Published?, memoryBytes: Double? = nil, children: [ReportedService]? = nil,
+         startedBy: String? = nil) {
         self.children = children
         self.name = name
         self.command = command
         self.cwd = cwd
+        self.startedBy = startedBy
         self.state = state
         self.exitCode = exitCode
         self.signal = signal
@@ -71,6 +74,7 @@ struct ServiceRecord: Decodable, Sendable, Identifiable {
         children = try values.decodeIfPresent([ReportedService].self, forKey: .children)
         command = try values.decode(String.self, forKey: .command)
         cwd = try values.decode(String.self, forKey: .cwd)
+        startedBy = try values.decodeIfPresent(String.self, forKey: .startedBy)
         state = try values.decode(ServiceState.self, forKey: .state)
         exitCode = try values.decodeIfPresent(Int.self, forKey: .exitCode)
         signal = try values.decodeIfPresent(Int.self, forKey: .signal)
@@ -80,7 +84,7 @@ struct ServiceRecord: Decodable, Sendable, Identifiable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case name, command, cwd, state, exitCode, signal, published, memoryBytes, children
+        case name, command, cwd, startedBy, state, exitCode, signal, published, memoryBytes, children
     }
 
     var id: String { name }
@@ -99,7 +103,6 @@ struct ServiceRecord: Decodable, Sendable, Identifiable {
 struct RunRecord: Decodable, Sendable, Identifiable {
     let runId: String
     let projectName: String
-    let presetName: String
     let canonicalCwd: String
     let state: ServiceState
     let services: [ServiceRecord]
