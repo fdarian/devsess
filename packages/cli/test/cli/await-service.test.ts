@@ -1,6 +1,7 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createConnection } from 'node:net';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@effect/vitest';
 import { Deferred, Effect, Layer, Schema } from 'effect';
 import { Daemon, makeDaemon } from '../../src/cli/daemon';
@@ -64,11 +65,12 @@ const fixture = (
 					},
 				},
 				environment: {},
-				services: started.map((name) => ({
-					name,
-					command: idle,
-					cwd: dirOf(name),
-				})),
+				services: started.map((name) => {
+					const service = configured[name];
+					if (service === undefined)
+						throw new Error(`Started service ${name} is not configured`);
+					return { name, command: service.command, cwd: dirOf(name) };
+				}),
 			},
 		});
 		const dependencies = Layer.mergeAll(
@@ -452,5 +454,55 @@ describe('awaitService', () => {
 				}).pipe(Effect.provide(test.layer));
 			}),
 		),
+	);
+
+	it.live(
+		'serves a real library consumer the value its on-demand provider publishes',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const script = (name: string) =>
+						fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
+					const test = yield* fixture(
+						{
+							consumer: {
+								command: `${process.execPath} ${script('library-consumer.mjs')}`,
+								publishes: false,
+							},
+							provider: {
+								command: `${process.execPath} ${script('library-provider.mjs')}`,
+								publishes: true,
+							},
+						},
+						['consumer'],
+					);
+					yield* Effect.gen(function* () {
+						const daemon = yield* Daemon;
+						yield* daemon.request(test.startRun());
+						const resultFile = join(
+							test.dirOf('consumer'),
+							'consumer-result.json',
+						);
+						yield* Effect.gen(function* () {
+							while (!existsSync(resultFile)) yield* Effect.sleep('50 millis');
+						}).pipe(Effect.timeout('20 seconds'));
+						expect(JSON.parse(readFileSync(resultFile, 'utf8'))).toEqual({
+							value: { url: 'http://provider.test:4000' },
+						});
+						const run = yield* waitForRun(daemon, isRunning('provider'));
+						expect(
+							run.services.find((service) => service.name === 'provider')
+								?.startedBy,
+						).toBe('consumer');
+						yield* daemon.request({
+							version: 1,
+							requestId: 'stop',
+							method: 'stopRun',
+							params: { runId: RUN_ID, force: true },
+						});
+					}).pipe(Effect.provide(test.layer));
+				}),
+			),
+		40_000,
 	);
 });
