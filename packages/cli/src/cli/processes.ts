@@ -14,6 +14,8 @@ import {
 	GROUP_LIVENESS_BACKOFF_INITIAL_MS,
 	GROUP_LIVENESS_BACKOFF_MAX_MS,
 	GROUP_LIVENESS_MIN_INTERVAL_MS,
+	LEADER_SETTLE_POLL_INTERVAL_MS,
+	LEADER_SETTLE_TIMEOUT_MS,
 	MEMORY_SAMPLE_MAX_WAIT_MS,
 	PROCESS_INSPECTION_TIMEOUT_MS,
 	TERMINATION_KILL_SIGNAL,
@@ -281,6 +283,8 @@ export class ProcessError extends Schema.TaggedError<ProcessError>()(
 	{
 		message: Schema.String,
 		cause: Schema.optional(Schema.Defect()),
+		/** Set when the process was gone before it could be inspected, so a caller that spawned it can treat that as an exit rather than a failed spawn. */
+		reason: Schema.optional(Schema.Literal('exited')),
 	},
 ) {}
 
@@ -626,6 +630,7 @@ export class Processes extends Context.Service<Processes>()(
 								if (process === undefined) {
 									return new ProcessError({
 										message: `Process ${pid} exited before ownership could be recorded`,
+										reason: 'exited' as const,
 									});
 								}
 								return Effect.succeed({
@@ -701,15 +706,31 @@ export class Processes extends Context.Service<Processes>()(
 						),
 					);
 				});
+			const captureLeader = (
+				pid: number,
+				deadline: number,
+			): Effect.Effect<ProcessIdentity, ProcessError> =>
+				capture(pid).pipe(
+					Effect.flatMap((identity) =>
+						identity.processGroupId === pid
+							? Effect.succeed(identity)
+							: Date.now() >= deadline
+								? new ProcessError({
+										message: `Process ${pid} is not its own group leader`,
+									})
+								: Effect.sleep(`${LEADER_SETTLE_POLL_INTERVAL_MS} millis`).pipe(
+										Effect.andThen(captureLeader(pid, deadline)),
+									),
+					),
+				);
 			const captureLive = (
 				pid: number,
 			): Effect.Effect<LiveProcessOwnership, ProcessError> =>
 				Effect.gen(function* () {
-					const identity = yield* capture(pid);
-					if (identity.processGroupId !== pid)
-						return yield* new ProcessError({
-							message: `Process ${pid} is not its own group leader`,
-						});
+					const identity = yield* captureLeader(
+						pid,
+						Date.now() + LEADER_SETTLE_TIMEOUT_MS,
+					);
 					const permit = yield* Semaphore.make(1);
 					let valid = true;
 					const descendants = new Map<number, TreeProcess>();

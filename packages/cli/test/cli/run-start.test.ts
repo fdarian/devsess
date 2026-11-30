@@ -3,7 +3,7 @@ import { Deferred, Effect, Fiber } from 'effect';
 import type { IPty } from 'node-pty';
 import { vi } from 'vitest';
 import type { OutputWorker } from '../../src/cli/output-worker';
-import type { ProcessIdentity } from '../../src/cli/processes';
+import { ProcessError, type ProcessIdentity } from '../../src/cli/processes';
 import type { DaemonRequest } from '../../src/cli/protocol';
 import { createPty } from '../../src/cli/pty';
 import { Registry, type RunRecord } from '../../src/cli/registry';
@@ -29,7 +29,6 @@ const startRequest: Extract<DaemonRequest, { method: 'startRun' }> = {
 	params: {
 		runId: 'run',
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},
@@ -181,5 +180,104 @@ describe('run start registration ordering', () => {
 				}),
 			),
 		),
+	);
+
+	it.live(
+		'records a service already gone at capture as exited once its exit event arrives',
+		() =>
+			runTest(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const records = new Map<string, RunRecord>();
+						const exitListeners: Array<
+							(event: { readonly exitCode: number }) => void
+						> = [];
+						const kill = vi.fn();
+						const terminal = {
+							pid: 1234,
+							onData: vi.fn(() => ({ dispose: () => undefined })),
+							onExit: vi.fn(
+								(listener: (event: { exitCode: number }) => void) => {
+									exitListeners.push(listener);
+									return { dispose: () => undefined };
+								},
+							),
+							kill,
+						} as unknown as IPty;
+						vi.mocked(createPty).mockReturnValue(Effect.succeed(terminal));
+						const registry = Registry.of({
+							get: (runId: string) =>
+								Effect.suspend(() => {
+									const run = records.get(runId);
+									return run === undefined
+										? Effect.die(`Missing run ${runId}`)
+										: Effect.succeed(run);
+								}),
+							reserve: (run: RunRecord) =>
+								Effect.sync(() => {
+									records.set(run.runId, run);
+								}),
+							replace: (run: RunRecord) =>
+								Effect.sync(() => {
+									records.set(run.runId, run);
+									return run;
+								}),
+							list: Effect.succeed([]),
+							prune: Effect.void,
+						});
+						const output = {
+							start: () => Effect.succeed(undefined),
+							enqueue: () => undefined,
+							awaitIdle: () => Effect.void,
+							close: () => Effect.void,
+						} as unknown as OutputWorker;
+						const replaced: Array<{ state: string; exitCode: number }> = [];
+						const serviceState = {
+							replaceService: (
+								_address: unknown,
+								state: string,
+								exit: { readonly exitCode: number },
+							) =>
+								Effect.sync(() => {
+									replaced.push({ state, exitCode: exit.exitCode });
+								}),
+							refreshServiceRecord: (run: RunRecord['services'][number]) =>
+								Effect.succeed(run),
+							reconcile: Effect.void,
+						} as unknown as ServiceStateApi;
+						const runStart = makeRunStart({
+							socketPath: '/tmp/test-devsess.sock',
+							registry,
+							processes: {
+								captureLive: () =>
+									new ProcessError({
+										message:
+											'Process 1234 exited before ownership could be recorded',
+										reason: 'exited',
+									}),
+							} as never,
+							daemonIdentity: identity,
+							terminals: new Map(),
+							environments: new Map(),
+							output,
+							serviceState,
+							stopRun: () => Effect.die('unused'),
+							onExited: () => undefined,
+						});
+						const startFiber = yield* runStart
+							.startRun(startRequest)
+							.pipe(Effect.forkScoped({ startImmediately: true }));
+						yield* Effect.sleep('50 millis');
+						expect(replaced).toEqual([]);
+						const onExit = exitListeners[0];
+						if (onExit === undefined)
+							return yield* Effect.die('Missing exit listener');
+						onExit({ exitCode: 3 });
+						yield* Fiber.join(startFiber);
+						expect(replaced).toEqual([{ state: 'failed', exitCode: 3 }]);
+						expect(kill).not.toHaveBeenCalled();
+					}),
+				),
+			),
 	);
 });

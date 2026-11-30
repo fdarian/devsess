@@ -139,14 +139,21 @@ function publishRunning(
 
 function awaitRunning<T>(
 	pkg: string,
-): Effect.Effect<T, PlatformError, DevSessions | FileSystem | Path>
+): Effect.Effect<T, PlatformError | AwaitRunningError, DevSessions | FileSystem | Path>
 ```
 
 Neither takes a session — both pull the project root from `DevSessions` in context.
 
-**`publishRunning(data)`** — writes `data` as JSON to `<DevSessions#dir>/.data/running.json`, atomically (temp file, then rename, so readers never see a partial write). Deletes that file when its scope closes, so a crashed or exited publisher leaves no stale signal behind. When the process was launched as a `devsess` CLI service, it also publishes the same value to the daemon using the injected `DEVSESS_SOCKET`, `DEVSESS_RUN_ID`, and `DEVSESS_SERVICE` environment variables. The daemon stores it with a timestamp, shows it as `ready` in `devsess status`, and clears it on release or service exit. A URL can be published as `{ url: 'http://localhost:5173' }`, or multiple named URLs as `{ urls: { app: 'http://localhost:5173', api: 'http://localhost:3000' } }`; other JSON values are shown compactly. If the daemon cannot accept the publication, the dev script warns once on stderr and continues using the file signal.
+**`publishRunning(data)`** — writes `data` as JSON to `<DevSessions#dir>/.data/running.json`, atomically (temp file, then rename, so readers never see a partial write). Deletes that file when its scope closes, so a script that exits normally or is stopped leaves no signal behind. When the process was launched as a `devsess` CLI service, it also publishes the same value to the daemon using the injected `DEVSESS_SOCKET`, `DEVSESS_RUN_ID`, and `DEVSESS_SERVICE` environment variables. The daemon stores it with a timestamp, shows it as `ready` in `devsess status`, and clears it on release or service exit. A URL can be published as `{ url: 'http://localhost:5173' }`, or multiple named URLs as `{ urls: { app: 'http://localhost:5173', api: 'http://localhost:3000' } }`; other JSON values are shown compactly. If the daemon cannot accept the publication, the failure is ignored silently and the dev script continues using the file signal.
 
-**`awaitRunning<T>(pkg)`** — reads *another* package's running-signal file, not this project's own. `pkg` starting with `.` or `/` resolves as a path relative to `DevSessions#dir`; anything else is resolved as a package name via `require.resolve('<pkg>/package.json')`. Creates the sibling's `.data` directory if it doesn't exist yet (`fs.watch` would otherwise throw synchronously on a missing directory), then waits using `fs.watch` on it (no polling), plus one immediate read to catch the already-published case. **No timeout** — waits indefinitely.
+Publishing means "ready for dependents": other scripts may start using the value the moment it is published, so call `publishRunning` only once the service is actually serving.
+
+**`awaitRunning<T>(pkg)`** — waits for *another* package to publish, and returns what it published. `pkg` starting with `.` or `/` resolves as a path relative to `DevSessions#dir`; anything else is resolved as a package name via `require.resolve('<pkg>/package.json')`. **No timeout** — waits indefinitely.
+
+How it waits depends on who launched the script:
+
+- **Launched by `devsess start`.** The script asks the daemon. If the resolved directory is a service in the project's config, the daemon starts that service into the same run when it isn't already running, waits for it to publish, and returns the published value. The service must be configured with `ready: "publish"`; see [Configure projects and presets](/reference/cli/configuration). Anything else fails with an `AwaitRunningError` carrying the daemon's explanation: the service isn't `ready: "publish"`, it exited before publishing, or the wait would close a dependency cycle between services. A directory that no configured service owns waits on the running-signal file instead.
+- **Run directly.** It reads the sibling's `<dir>/.data/running.json`: it creates the `.data` directory if it doesn't exist yet (`fs.watch` would otherwise throw synchronously on a missing directory), waits with `fs.watch` (no polling), and does one immediate read to catch the already-published case. A file left behind by a publisher that was killed rather than stopped is returned as if it were current.
 
 Running signals are **not session-scoped** — they coordinate across sibling packages in a monorepo, keyed by project directory. See [Wiring services together](/recipes/wiring-services).
 

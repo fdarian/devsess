@@ -50,7 +50,6 @@ const start = (
 	params: {
 		runId: 'run',
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},
@@ -96,7 +95,6 @@ it.live('prunes existing finished run history on daemon startup', () =>
 				const record: RunRecord = {
 					runId: id,
 					projectName: 'project',
-					presetName: 'dev',
 					canonicalCwd: '/tmp',
 					invocationCwd: '/tmp',
 					configSnapshot: {},
@@ -303,7 +301,6 @@ describe('real PTY startup events', () => {
 							params: {
 								runId: 'run',
 								projectName: 'project',
-								presetName: 'dev',
 								canonicalCwd: directory,
 								invocationCwd: directory,
 								configSnapshot: {},

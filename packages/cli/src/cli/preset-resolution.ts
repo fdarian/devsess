@@ -1,7 +1,10 @@
 import { Effect } from 'effect';
 import { Prompt } from 'effect/cli';
-import { CommandError, type CommandOptions } from './commands/daemon';
-import type { ConfigPreset } from './config';
+import {
+	CommandError,
+	type CommandOptions,
+	parseSelectors,
+} from './commands/daemon';
 import { readConfig, resolveDefaultConfigPath } from './config';
 import { cancelPicker } from './picker-cancellation';
 import {
@@ -13,6 +16,7 @@ import {
 } from './project-matching';
 import type { RunRecord } from './registry';
 import {
+	expandNames,
 	type QualifiedPreset,
 	qualifiedPresets,
 	resolveServiceCwd,
@@ -21,7 +25,7 @@ import {
 
 export type PresetResolutionOptions = Pick<
 	CommandOptions,
-	'configPath' | 'project' | 'preset'
+	'configPath' | 'project' | 'names'
 >;
 
 export type ResolvedPresetCandidates = {
@@ -62,11 +66,15 @@ export const resolvePresetCandidates = (
 		};
 	});
 
-/** Most recently started first; presets that never ran keep their config order. */
+/**
+ * Most recently started first; presets that never ran keep their config order. A run
+ * does not record which preset started it, so a preset counts as used by a run of its
+ * project that holds all of the preset's services.
+ */
 export const byRecentUse = (
 	candidates: ReadonlyArray<QualifiedPreset>,
 	runs: ReadonlyArray<
-		Pick<RunRecord, 'projectName' | 'presetName' | 'startedAt'>
+		Pick<RunRecord, 'projectName' | 'startedAt' | 'services'>
 	>,
 ) => {
 	const lastStarted = new Map<QualifiedPreset, string>();
@@ -74,7 +82,9 @@ export const byRecentUse = (
 		for (const run of runs) {
 			if (
 				run.projectName !== candidate.projectName ||
-				run.presetName !== candidate.presetName
+				!candidate.preset.every((name) =>
+					run.services.some((service) => service.name === name),
+				)
 			)
 				continue;
 			const previous = lastStarted.get(candidate);
@@ -140,51 +150,75 @@ export const choosePreset = <E, R>(
 	);
 };
 
-export const resolvePreset = <E, R>(
+export const resolveStart = <E, R>(
 	options: PresetResolutionOptions,
 	interactive: boolean,
 	recentRuns: Effect.Effect<ReadonlyArray<RunRecord>, E, R>,
 ) =>
 	Effect.gen(function* () {
-		const parts = options.preset?.split('/');
-		if (
-			parts !== undefined &&
-			(parts.length > 2 || parts.some((part) => part.length === 0))
-		)
-			return yield* new CommandError({
-				message: `Invalid preset ${options.preset}. Use a preset or project/preset.`,
-			});
-		const project = parts?.length === 2 ? parts[0] : options.project;
-		if (options.project !== undefined && project !== options.project)
-			return yield* new CommandError({
-				message: `--project ${options.project} conflicts with ${options.preset}.`,
-			});
-		const presetName = parts?.length === 2 ? parts[1] : options.preset;
-		const resolved = yield* resolvePresetCandidates({ ...options, project });
-		return {
-			invocation: resolved.invocation,
-			preset: yield* choosePreset(
+		const selectors = yield* parseSelectors(options);
+		const resolved = yield* resolvePresetCandidates({
+			configPath: options.configPath,
+			project: selectors.project,
+		});
+		if (selectors.names.length === 0) {
+			const chosen = yield* choosePreset(
 				resolved.candidates,
-				presetName,
+				undefined,
 				interactive,
 				recentRuns,
-			),
+			);
+			const project = resolved.projects.find(
+				(candidate) => candidate.projectName === chosen.projectName,
+			);
+			if (project === undefined)
+				return yield* new CommandError({
+					message: `Project ${chosen.projectName} is no longer matched`,
+				});
+			return {
+				invocation: resolved.invocation,
+				project,
+				services: toServices(project, chosen.preset),
+			};
+		}
+		const defining = resolved.projects.flatMap((candidate) => {
+			const serviceNames = expandNames(candidate.project, selectors.names);
+			return serviceNames === undefined
+				? []
+				: [{ project: candidate, serviceNames }];
+		});
+		const match = defining[0];
+		if (match === undefined)
+			return yield* new CommandError({
+				message: `No service or preset ${selectors.names.join(', ')} in ${resolved.projects.map((candidate) => `${candidate.projectName} (services: ${Object.keys(candidate.project.services).join(', ') || 'none'}; presets: ${Object.keys(candidate.project.presets).join(', ') || 'none'})`).join('; ')}.`,
+			});
+		if (defining.length > 1)
+			return yield* new CommandError({
+				message: `${selectors.names.join(', ')} is defined by more than one project: ${defining.map((candidate) => candidate.project.projectName).join(', ')}. Specify project/name or --project.`,
+			});
+		return {
+			invocation: resolved.invocation,
+			project: match.project,
+			services: toServices(match.project, match.serviceNames),
 		};
 	});
 
-export const toServices = (preset: ConfigPreset, invocation: Invocation) =>
-	Object.keys(preset.services)
+/** Sorted by name; `ready: "publish"` is what makes `start` wait for a service. */
+export const toServices = (
+	project: MatchedProject,
+	serviceNames: ReadonlyArray<string>,
+) =>
+	[...new Set(serviceNames)]
 		.sort((left, right) => left.localeCompare(right))
 		.flatMap((name) => {
-			const service = preset.services[name];
+			const service = project.project.services[name];
 			if (service === undefined) return [];
 			return [
 				{
 					name,
 					command: service.command,
-					cwd: resolveServiceCwd(service, invocation),
-					awaitPublish:
-						preset.awaitPublish === true && service.awaitPublish !== false,
+					cwd: resolveServiceCwd(service, project.projectRoot),
+					awaitPublish: service.ready === 'publish',
 				},
 			];
 		});

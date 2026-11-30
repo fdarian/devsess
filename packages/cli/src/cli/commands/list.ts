@@ -7,10 +7,9 @@ import {
 	toServices,
 } from '../preset-resolution';
 import { PROTOCOL_VERSION } from '../protocol';
-import type { RunRecord } from '../registry';
+import { isActive, type RunRecord } from '../registry';
 import {
 	decodeRunListResponse,
-	isRunActive,
 	requestId,
 	resolveDaemonLocation,
 	write,
@@ -28,16 +27,15 @@ const reachableRuns = (socketPath: string) =>
 		Effect.catch(() => Effect.succeed(Option.none<ReadonlyArray<RunRecord>>())),
 	);
 
-const isRunning = (
-	runs: ReadonlyArray<RunRecord>,
-	projectName: string,
-	presetName: string,
-) =>
-	runs.some(
-		(run) =>
-			isRunActive(run) &&
-			run.projectName === projectName &&
-			run.presetName === presetName,
+const runningServices = (runs: ReadonlyArray<RunRecord>, projectName: string) =>
+	new Set(
+		runs
+			.filter((run) => run.projectName === projectName)
+			.flatMap((run) =>
+				run.services
+					.filter((service) => isActive(service.state))
+					.map((service) => service.name),
+			),
 	);
 
 export const formatPresetList = (
@@ -52,6 +50,18 @@ export const formatPresetList = (
 			: resolved.matches.matchType;
 	for (const project of resolved.projects)
 		lines.push(`  ${project.projectName} (matched by ${matchLabel})`);
+	lines.push('Services:');
+	for (const project of resolved.projects) {
+		const running = !Option.isSome(runs)
+			? new Set<string>()
+			: runningServices(runs.value, project.projectName);
+		const services = toServices(project, Object.keys(project.project.services));
+		if (services.length === 0) lines.push(`  ${project.projectName}: none`);
+		for (const service of services)
+			lines.push(
+				`  ${project.projectName}/${service.name}${running.has(service.name) ? ' [running]' : ''}: ${service.command} (cwd: ${service.cwd})${service.awaitPublish ? ' [ready: publish]' : ''}`,
+			);
+	}
 	if (resolved.candidates.length === 0) {
 		lines.push('Presets: none');
 		lines.push('Bare start: would fail because no matching preset exists.');
@@ -61,14 +71,12 @@ export const formatPresetList = (
 	for (const candidate of resolved.candidates) {
 		const running =
 			Option.isSome(runs) &&
-			isRunning(runs.value, candidate.projectName, candidate.presetName);
-		lines.push(
-			`  ${candidate.projectName}/${candidate.presetName}${running ? ' [running]' : ''}${candidate.preset.awaitPublish === true ? ' [awaitPublish]' : ''}`,
-		);
-		for (const service of toServices(candidate.preset, resolved.invocation))
-			lines.push(
-				`    ${service.name}: ${service.command} (cwd: ${service.cwd})`,
+			candidate.preset.every((name) =>
+				runningServices(runs.value, candidate.projectName).has(name),
 			);
+		lines.push(
+			`  ${candidate.projectName}/${candidate.presetName}${running ? ' [running]' : ''}: ${candidate.preset.join(', ')}`,
+		);
 	}
 	if (resolved.candidates.length === 1) {
 		const candidate = resolved.candidates[0];
@@ -96,16 +104,19 @@ export const list = (
 	Effect.gen(function* () {
 		const resolved = yield* resolvePresetCandidates(options);
 		if (options.names) {
-			yield* Effect.forEach(
-				resolved.candidates,
-				(candidate) =>
-					write(
-						resolved.projects.length === 1
-							? candidate.presetName
-							: `${candidate.projectName}/${candidate.presetName}`,
-					),
-				{ discard: true },
+			const qualified = (projectName: string, name: string) =>
+				resolved.projects.length === 1 ? name : `${projectName}/${name}`;
+			const serviceNames = resolved.projects.flatMap((project) =>
+				Object.keys(project.project.services)
+					.sort((left, right) => left.localeCompare(right))
+					.map((name) => qualified(project.projectName, name)),
 			);
+			const presetNames = resolved.candidates.map((candidate) =>
+				qualified(candidate.projectName, candidate.presetName),
+			);
+			yield* Effect.forEach([...serviceNames, ...presetNames], write, {
+				discard: true,
+			});
 			return;
 		}
 		const location = yield* resolveDaemonLocation;

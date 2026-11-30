@@ -24,13 +24,10 @@ const configJson = JSON.stringify({
 	projects: {
 		alpha: {
 			matcher: { type: 'path', path: '/work/alpha' },
-			presets: {
-				web: {
-					services: {
-						app: { command: 'bun run dev', cwd: 'apps/web' },
-					},
-				},
+			services: {
+				app: { command: 'bun run dev', cwd: 'apps/web' },
 			},
+			presets: { web: ['app'] },
 		},
 	},
 });
@@ -41,72 +38,127 @@ const requireDefined = <T>(value: T | undefined, label: string) =>
 		: Effect.succeed(value);
 
 describe('CLI configuration', () => {
-	it.effect('validates preset and per-service publish waiting options', () =>
+	it.effect('validates the per-service ready option', () =>
 		Effect.gen(function* () {
-			const valid = yield* decodeConfig(
+			const document = (service: unknown) =>
 				JSON.stringify({
 					projects: {
 						alpha: {
 							matcher: { type: 'path', path: '/work/alpha' },
-							presets: {
-								dev: {
-									awaitPublish: true,
-									services: {
-										web: { command: 'bun dev' },
-										db: { command: 'bun db', awaitPublish: false },
-									},
-								},
-							},
+							services: { web: service },
+							presets: { dev: ['web'] },
 						},
 					},
-				}),
+				});
+			const valid = yield* decodeConfig(
+				document({ command: 'bun dev', ready: 'publish' }),
 			);
-			expect(valid.projects.alpha?.presets.dev?.awaitPublish).toBe(true);
-			expect(valid.projects.alpha?.presets.dev?.services.db?.awaitPublish).toBe(
-				false,
-			);
-			const invalid = yield* Effect.exit(
-				decodeConfig(
-					JSON.stringify({
-						projects: {
-							alpha: {
-								matcher: { type: 'path', path: '/work/alpha' },
-								presets: {
-									dev: {
-										awaitPublish: 'yes',
-										services: {
-											web: { command: 'bun dev', awaitPublish: true },
-										},
-									},
-								},
-							},
-						},
-					}),
-				),
-			);
-			expect(invalid._tag).toBe('Failure');
-			const invalidOverride = yield* Effect.exit(
-				decodeConfig(
-					JSON.stringify({
-						projects: {
-							alpha: {
-								matcher: { type: 'path', path: '/work/alpha' },
-								presets: {
-									dev: {
-										awaitPublish: true,
-										services: {
-											web: { command: 'bun dev', awaitPublish: true },
-										},
-									},
-								},
-							},
-						},
-					}),
-				),
-			);
-			expect(invalidOverride._tag).toBe('Failure');
+			expect(valid.projects.alpha?.services.web?.ready).toBe('publish');
+			for (const invalid of [
+				{ command: 'bun dev', ready: 'yes' },
+				{ command: 'bun dev', ready: true },
+				{ command: 'bun dev', awaitPublish: false },
+			]) {
+				const exit = yield* Effect.exit(decodeConfig(document(invalid)));
+				expect(exit._tag).toBe('Failure');
+			}
 		}),
 	);
+
+	it.effect('rejects a preset that names an unknown service', () =>
+		Effect.gen(function* () {
+			const exit = yield* Effect.exit(
+				decodeConfig(
+					JSON.stringify({
+						projects: {
+							alpha: {
+								matcher: { type: 'path', path: '/work/alpha' },
+								services: { web: { command: 'bun dev' } },
+								presets: { dev: ['web', 'api'] },
+							},
+						},
+					}),
+				),
+			);
+			expect(String(exit)).toContain(
+				'Preset `dev` names unknown service `api`',
+			);
+		}),
+	);
+
+	it.effect('rejects a service and a preset sharing a name', () =>
+		Effect.gen(function* () {
+			const exit = yield* Effect.exit(
+				decodeConfig(
+					JSON.stringify({
+						projects: {
+							alpha: {
+								matcher: { type: 'path', path: '/work/alpha' },
+								services: { web: { command: 'bun dev' } },
+								presets: { web: ['web'] },
+							},
+						},
+					}),
+				),
+			);
+			expect(String(exit)).toContain(
+				'Service and preset names must be unique, but `web` is both',
+			);
+		}),
+	);
+
+	it.effect(
+		'rejects the old preset-with-services shape with the new shape',
+		() =>
+			Effect.gen(function* () {
+				const exit = yield* Effect.exit(
+					decodeConfig(
+						JSON.stringify({
+							projects: {
+								alpha: {
+									matcher: { type: 'path', path: '/work/alpha' },
+									presets: {
+										dev: {
+											awaitPublish: true,
+											services: { web: { command: 'bun dev' } },
+										},
+									},
+								},
+							},
+						}),
+					),
+				);
+				const message = String(exit);
+				expect(message).toContain('ConfigError');
+				expect(message).toContain('old shape');
+				expect(message).toContain('"services": {');
+				expect(message).toContain('"presets": {');
+				expect(message).toContain('"ready": "publish"');
+			}),
+	);
+
+	it.effect('shows the new shape for awaitPublish on a project service', () =>
+		Effect.gen(function* () {
+			const exit = yield* Effect.exit(
+				decodeConfig(
+					JSON.stringify({
+						projects: {
+							alpha: {
+								matcher: { type: 'path', path: '/work/alpha' },
+								services: { web: { command: 'bun dev', awaitPublish: true } },
+								presets: { dev: ['web'] },
+							},
+						},
+					}),
+				),
+			);
+			const message = String(exit);
+			expect(message).toContain('ConfigError');
+			expect(message).toContain('old shape');
+			expect(message).toContain('"ready": "publish"');
+		}),
+	);
+
 	it.effect(
 		'decodes the minimal global config and preserves optional service cwd',
 		() =>
@@ -116,8 +168,8 @@ describe('CLI configuration', () => {
 					config.projects.alpha,
 					'alpha project',
 				);
-				const web = yield* requireDefined(alpha.presets.web, 'web preset');
-				const app = yield* requireDefined(web.services.app, 'app service');
+				expect(alpha.presets.web).toEqual(['app']);
+				const app = yield* requireDefined(alpha.services.app, 'app service');
 				expect(app.command).toBe('bun run dev');
 				expect(app.cwd).toBe('apps/web');
 			}),
@@ -144,7 +196,8 @@ describe('CLI configuration', () => {
 						projects: {
 							alpha: {
 								matcher: { type: 'path', path: '/work/alpha' },
-								presets: { web: { services: { app: {} } } },
+								services: { app: {} },
+								presets: { web: ['app'] },
 							},
 						},
 					}),
@@ -161,6 +214,7 @@ describe('CLI configuration', () => {
 					projects: {
 						'../../escape': {
 							matcher: { type: 'path', path: '/work/project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -169,8 +223,9 @@ describe('CLI configuration', () => {
 					projects: {
 						project: {
 							matcher: { type: 'path', path: '/work/project' },
+							services: {},
 							presets: {
-								'../../escape': { services: {} },
+								'../../escape': ['web'],
 							},
 						},
 					},
@@ -179,13 +234,10 @@ describe('CLI configuration', () => {
 					projects: {
 						project: {
 							matcher: { type: 'path', path: '/work/project' },
-							presets: {
-								dev: {
-									services: {
-										'../../escape': { command: 'bun dev' },
-									},
-								},
+							services: {
+								'../../escape': { command: 'bun dev' },
 							},
+							presets: {},
 						},
 					},
 				},
@@ -205,11 +257,8 @@ describe('CLI configuration', () => {
 						projects: {
 							project: {
 								matcher: { type: 'path', path: '/work/project' },
-								presets: {
-									dev: {
-										services: { app: { command: '', cwd: '' } },
-									},
-								},
+								services: { app: { command: '', cwd: '' } },
+								presets: { dev: ['app'] },
 							},
 						},
 					}),
@@ -219,7 +268,7 @@ describe('CLI configuration', () => {
 		}),
 	);
 
-	it.effect('rejects presets without services', () =>
+	it.effect('rejects presets without any service', () =>
 		Effect.gen(function* () {
 			const exit = yield* Effect.exit(
 				decodeConfig(
@@ -227,7 +276,8 @@ describe('CLI configuration', () => {
 						projects: {
 							project: {
 								matcher: { type: 'path', path: '/work/project' },
-								presets: { dev: { services: {} } },
+								services: {},
+								presets: { dev: [] },
 							},
 						},
 					}),
@@ -245,7 +295,8 @@ describe('CLI configuration', () => {
 						projects: {
 							project: {
 								matcher: { type: 'path', path: '/work/project' },
-								presets: { dev: { services: {} } },
+								services: {},
+								presets: {},
 								extraProjectField: true,
 							},
 						},
@@ -264,6 +315,7 @@ describe('CLI configuration', () => {
 						projects: {
 							alpha: {
 								matcher: { type: 'path', path: 'relative/project' },
+								services: {},
 								presets: {},
 							},
 						},
@@ -284,14 +336,17 @@ describe('project matching', () => {
 					projects: {
 						root: {
 							matcher: { type: 'path', path: projectDir },
+							services: {},
 							presets: {},
 						},
 						web: {
 							matcher: { type: 'path', path: appDir },
+							services: {},
 							presets: {},
 						},
 						gitFallback: {
 							matcher: { type: 'git', repo: 'git@example.test:project.git' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -300,12 +355,65 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				appDir,
 				'git@example.test:project.git',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches.matchType).toBe('path');
 			expect(matches.projects.map((project) => project.projectName)).toEqual([
 				'web',
 			]);
+		}),
+	);
+
+	it.effect('roots path-matched projects at the matcher path', () =>
+		Effect.gen(function* () {
+			const appDir = join(projectDir, 'src');
+			const config = yield* decodeConfig(
+				JSON.stringify({
+					projects: {
+						web: {
+							matcher: { type: 'path', path: projectDir },
+							services: {},
+							presets: {},
+						},
+					},
+				}),
+			);
+			const invocation = yield* captureInvocation(appDir);
+			const matches = yield* matchProjects(config, invocation);
+			expect(matches.projects[0]?.projectRoot).toBe(
+				projectDir.replace(/\/$/, ''),
+			);
+		}),
+	);
+
+	it.effect('roots git-matched projects at the git toplevel', () =>
+		Effect.gen(function* () {
+			const config = yield* decodeConfig(
+				JSON.stringify({
+					projects: {
+						gitProject: {
+							matcher: { type: 'git', repo: 'git@example.test:project.git' },
+							services: {},
+							presets: {},
+						},
+					},
+				}),
+			);
+			const invocation = yield* captureInvocation(
+				join(projectDir, 'src'),
+				'git@example.test:project.git',
+				'/checkouts/project',
+			);
+			const matches = yield* matchProjects(config, invocation);
+			expect(matches.projects[0]?.projectRoot).toBe('/checkouts/project');
+			const withoutRoot = yield* Effect.exit(
+				matchProjects(
+					config,
+					yield* captureInvocation(projectDir, 'git@example.test:project.git'),
+				),
+			);
+			expect(String(withoutRoot)).toContain('ProjectRootUnavailableError');
 		}),
 	);
 
@@ -316,10 +424,12 @@ describe('project matching', () => {
 					projects: {
 						zebra: {
 							matcher: { type: 'path', path: projectDir },
+							services: {},
 							presets: {},
 						},
 						alpha: {
 							matcher: { type: 'path', path: projectDir },
+							services: {},
 							presets: {},
 						},
 					},
@@ -344,6 +454,7 @@ describe('project matching', () => {
 								type: 'git',
 								repo: 'git@example.test:project.git',
 							},
+							services: {},
 							presets: {},
 						},
 					},
@@ -352,6 +463,7 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				projectDir,
 				'https://example.test/project/',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches.matchType).toBe('git');
@@ -368,6 +480,7 @@ describe('project matching', () => {
 					projects: {
 						devsess: {
 							matcher: { type: 'git', repo: 'fdarian/devsess' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -391,6 +504,7 @@ describe('project matching', () => {
 						projects: {
 							gitProject: {
 								matcher: { type: 'git', repo: 'acme/project' },
+								services: {},
 								presets: {},
 							},
 						},
@@ -399,6 +513,7 @@ describe('project matching', () => {
 				const invocation = yield* captureInvocation(
 					projectDir,
 					'https://github.com/acme/project.git',
+					projectDir,
 				);
 				const matches = yield* matchProjects(config, invocation);
 				expect(matches.matchType).toBe('git');
@@ -415,6 +530,7 @@ describe('project matching', () => {
 					projects: {
 						gitProject: {
 							matcher: { type: 'git', repo: 'github.com/acme/project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -423,6 +539,7 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				projectDir,
 				'git@github.com:acme/project.git',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches.matchType).toBe('git');
@@ -441,6 +558,7 @@ describe('project matching', () => {
 						projects: {
 							gitProject: {
 								matcher: { type: 'git', repo: 'github.com/acme/project' },
+								services: {},
 								presets: {},
 							},
 						},
@@ -453,7 +571,11 @@ describe('project matching', () => {
 					'ssh://git@github.com/acme/project',
 					'ssh://git@github.com/acme/project.git',
 				]) {
-					const invocation = yield* captureInvocation(projectDir, repo);
+					const invocation = yield* captureInvocation(
+						projectDir,
+						repo,
+						projectDir,
+					);
 					const matches = yield* matchProjects(config, invocation);
 					expect(matches.matchType).toBe('git');
 					expect(
@@ -470,6 +592,7 @@ describe('project matching', () => {
 					projects: {
 						gitProject: {
 							matcher: { type: 'git', repo: 'github.com/acme/project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -478,6 +601,7 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				projectDir,
 				'https://evil.example/github.com/acme/project.git',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches).toEqual({ matchType: 'none', projects: [] });
@@ -491,6 +615,7 @@ describe('project matching', () => {
 					projects: {
 						gitProject: {
 							matcher: { type: 'git', repo: 'acme/project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -499,6 +624,7 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				projectDir,
 				'https://evil.example/github.com/acme/project.git',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches.matchType).toBe('git');
@@ -517,6 +643,7 @@ describe('project matching', () => {
 						projects: {
 							gitProject: {
 								matcher: { type: 'git', repo: 'me/project' },
+								services: {},
 								presets: {},
 							},
 						},
@@ -525,6 +652,7 @@ describe('project matching', () => {
 				const invocation = yield* captureInvocation(
 					projectDir,
 					'https://github.com/acme/project.git',
+					projectDir,
 				);
 				const matches = yield* matchProjects(config, invocation);
 				expect(matches).toEqual({ matchType: 'none', projects: [] });
@@ -538,6 +666,7 @@ describe('project matching', () => {
 					projects: {
 						gitProject: {
 							matcher: { type: 'git', repo: 'acme/other-project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -546,6 +675,7 @@ describe('project matching', () => {
 			const invocation = yield* captureInvocation(
 				projectDir,
 				'https://github.com/acme/project.git',
+				projectDir,
 			);
 			const matches = yield* matchProjects(config, invocation);
 			expect(matches).toEqual({ matchType: 'none', projects: [] });
@@ -560,6 +690,7 @@ describe('project matching', () => {
 					projects: {
 						missing: {
 							matcher: { type: 'path', path: join(rootDir, 'missing') },
+							services: {},
 							presets: {},
 						},
 					},
@@ -609,7 +740,7 @@ describe('project matching', () => {
 
 describe('preset selection', () => {
 	it.effect(
-		'keeps duplicate preset names explicit and resolves service cwd from start cwd',
+		'keeps duplicate preset names explicit and resolves service cwd from the project root',
 		() =>
 			Effect.gen(function* () {
 				const config = yield* decodeConfig(
@@ -617,17 +748,16 @@ describe('preset selection', () => {
 						projects: {
 							alpha: {
 								matcher: { type: 'git', repo: 'git@example.test:alpha.git' },
-								presets: {
-									dev: { services: { app: { command: 'bun dev' } } },
-								},
+								services: { app: { command: 'bun dev' } },
+								presets: { dev: ['app'] },
 							},
 							beta: {
 								matcher: { type: 'git', repo: 'git@example.test:beta.git' },
-								presets: {
-									dev: {
-										services: { app: { command: 'bun dev', cwd: 'apps/web' } },
-									},
+								services: {
+									app: { command: 'bun dev', cwd: 'apps/web' },
+									abs: { command: 'bun dev', cwd: '/elsewhere' },
 								},
+								presets: { dev: ['app'] },
 							},
 						},
 					}),
@@ -641,8 +771,8 @@ describe('preset selection', () => {
 					'beta project',
 				);
 				const presets = qualifiedPresets([
-					{ projectName: 'alpha', project: alpha },
-					{ projectName: 'beta', project: beta },
+					{ projectName: 'alpha', project: alpha, projectRoot: '/work/alpha' },
+					{ projectName: 'beta', project: beta, projectRoot: '/work/beta' },
 				]);
 				const selection = selectPreset(presets, 'dev');
 				expect(selection._tag).toBe('AmbiguousPreset');
@@ -651,30 +781,14 @@ describe('preset selection', () => {
 						selection.candidates.map((preset) => preset.projectName),
 					).toEqual(['alpha', 'beta']);
 				}
-				const invocation = {
-					invocationCwd: '/work/invoked',
-					canonicalCwd: '/work/invoked-canonical',
-				};
-				const alphaPreset = yield* requireDefined(
-					alpha.presets.dev,
-					'alpha preset',
+				const alphaApp = yield* requireDefined(alpha.services.app, 'alpha app');
+				const betaApp = yield* requireDefined(beta.services.app, 'beta app');
+				const betaAbs = yield* requireDefined(beta.services.abs, 'beta abs');
+				expect(resolveServiceCwd(alphaApp, '/work/alpha')).toBe('/work/alpha');
+				expect(resolveServiceCwd(betaApp, '/work/beta')).toBe(
+					'/work/beta/apps/web',
 				);
-				const betaPreset = yield* requireDefined(
-					beta.presets.dev,
-					'beta preset',
-				);
-				const alphaApp = yield* requireDefined(
-					alphaPreset.services.app,
-					'alpha app',
-				);
-				const betaApp = yield* requireDefined(
-					betaPreset.services.app,
-					'beta app',
-				);
-				expect(resolveServiceCwd(alphaApp, invocation)).toBe('/work/invoked');
-				expect(resolveServiceCwd(betaApp, invocation)).toBe(
-					'/work/invoked/apps/web',
-				);
+				expect(resolveServiceCwd(betaAbs, '/work/beta')).toBe('/elsewhere');
 			}),
 	);
 
@@ -685,10 +799,12 @@ describe('preset selection', () => {
 					projects: {
 						zebra: {
 							matcher: { type: 'git', repo: 'github.com/acme/project' },
+							services: {},
 							presets: {},
 						},
 						alpha: {
 							matcher: { type: 'git', repo: 'github.com/acme/project' },
+							services: {},
 							presets: {},
 						},
 					},
@@ -703,8 +819,8 @@ describe('preset selection', () => {
 				'zebra project',
 			);
 			const candidates = qualifiedProjects([
-				{ projectName: 'zebra', project: zebra },
-				{ projectName: 'alpha', project: alpha },
+				{ projectName: 'zebra', project: zebra, projectRoot: '/work/zebra' },
+				{ projectName: 'alpha', project: alpha, projectRoot: '/work/alpha' },
 			]);
 			expect(candidates.map((candidate) => candidate.projectName)).toEqual([
 				'alpha',

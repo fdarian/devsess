@@ -46,7 +46,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -118,14 +117,16 @@ describe('tail command', () => {
 			vi.mocked(chooseRun).mockReturnValue(
 				Effect.succeed({
 					...selected,
-					selection: { local: true, label: 'project/dev [run]' },
+					selection: { local: true, label: 'project [run]' },
 				}),
 			);
 			vi.mocked(openDaemonStream).mockReturnValue(
 				Effect.succeed({ frames }) as never,
 			);
 			return yield* Effect.exit(
-				tail({ lines: 10, follow: false }).pipe(Effect.timeout('1 second')),
+				tail({ names: [], lines: 10, follow: false }).pipe(
+					Effect.timeout('1 second'),
+				),
 			);
 		});
 
@@ -162,7 +163,7 @@ describe('tail command', () => {
 				if (result._tag === 'Failure')
 					expect(Runtime.getErrorExitCode(Cause.squash(result.cause))).toBe(7);
 				expect(stderr).toHaveBeenCalledWith(
-					'project/dev [run] is not running; replaying its last output.\n',
+					'project [run] is not running; replaying its last output.\n',
 				);
 			}),
 		),
@@ -309,7 +310,7 @@ describe('tail command', () => {
 					vi.mocked(chooseRun).mockReturnValue(
 						Effect.succeed({
 							...multiRun,
-							selection: { local: true, label: 'project/dev [run]' },
+							selection: { local: true, label: 'project [run]' },
 						}),
 					);
 					vi.mocked(openDaemonStream).mockImplementation((options) => {
@@ -324,7 +325,7 @@ describe('tail command', () => {
 						.spyOn(process.stdout, 'write')
 						.mockImplementation(() => true);
 					const result = yield* Effect.exit(
-						tail({ allServices: true, lines: 10, follow: true }),
+						tail({ names: [], allServices: true, lines: 10, follow: true }),
 					);
 					expect(result._tag).toBe('Failure');
 					if (result._tag === 'Failure')

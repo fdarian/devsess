@@ -22,6 +22,7 @@ export const ServiceRecordSchema = Schema.Struct({
 	command: Schema.NonEmptyString,
 	cwd: Schema.NonEmptyString,
 	awaitPublish: Schema.optionalKey(Schema.Boolean),
+	startedBy: Schema.optionalKey(Identifier),
 	state: ServiceStateSchema,
 	process: Schema.optionalKey(
 		Schema.Struct({
@@ -67,7 +68,7 @@ export const refreshService = (
 export const RunRecordSchema = Schema.Struct({
 	runId: Identifier,
 	projectName: Identifier,
-	presetName: Identifier,
+	/** The canonical project root the run belongs to; with `projectName` it is the run's identity. Not the directory `start` ran in, that is `invocationCwd`. */
 	canonicalCwd: Schema.NonEmptyString,
 	invocationCwd: Schema.NonEmptyString,
 	configSnapshot: Schema.Json,
@@ -88,7 +89,6 @@ class RunAlreadyReserved extends Schema.TaggedError<RunAlreadyReserved>()(
 	{
 		runId: Schema.String,
 		projectName: Schema.String,
-		presetName: Schema.String,
 	},
 ) {}
 
@@ -189,11 +189,7 @@ const makeRegistry = (options: {
 				const latest = new Map<string, RunRecord>();
 				for (const run of runs) {
 					if (isRunActive(run)) continue;
-					const key = JSON.stringify([
-						run.projectName,
-						run.presetName,
-						run.canonicalCwd,
-					]);
+					const key = JSON.stringify([run.projectName, run.canonicalCwd]);
 					const previous = latest.get(key);
 					if (previous === undefined || run.startedAt >= previous.startedAt)
 						latest.set(key, run);
@@ -237,7 +233,6 @@ const makeRegistry = (options: {
 								(candidate) =>
 									candidate.runId === run.runId ||
 									(candidate.projectName === run.projectName &&
-										candidate.presetName === run.presetName &&
 										candidate.canonicalCwd === run.canonicalCwd &&
 										isActive(candidate.state)),
 							);
@@ -247,7 +242,6 @@ const makeRegistry = (options: {
 										new RunAlreadyReserved({
 											runId: conflicting.runId,
 											projectName: conflicting.projectName,
-											presetName: conflicting.presetName,
 										}),
 									);
 						},
@@ -299,3 +293,32 @@ export type RegistryService = Context.Service.Shape<typeof Registry>;
 
 export const bestEffortPrune = (registry: RegistryService) =>
 	registry.prune.pipe(Effect.catch((cause) => Effect.logError(cause)));
+
+export type ObservableRegistry = RegistryService & {
+	/** Calls `listener` synchronously after every `replace`, and returns the function that unsubscribes it. */
+	readonly subscribe: (listener: (run: RunRecord) => void) => () => void;
+};
+
+/** The registry is the one place every service state change passes through, so it is also where waiters learn of them. */
+export const observeRegistry = (
+	registry: RegistryService,
+): ObservableRegistry => {
+	const listeners = new Set<(run: RunRecord) => void>();
+	return {
+		...registry,
+		replace: (run) =>
+			registry.replace(run).pipe(
+				Effect.tap((stored) =>
+					Effect.sync(() => {
+						for (const listener of [...listeners]) listener(stored);
+					}),
+				),
+			),
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+	};
+};

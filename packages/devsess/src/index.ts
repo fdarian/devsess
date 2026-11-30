@@ -1,4 +1,5 @@
 export { CurrentSession } from './current-session';
+export { AwaitRunningError } from './dev/daemon-await';
 export { awaitRunning, publishRunning } from './dev/running-signal';
 export { SessionState, SessionStateError } from './dev/session-state';
 export { getStickyPort } from './dev/sticky-port';

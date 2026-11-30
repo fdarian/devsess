@@ -103,7 +103,7 @@ export const tail = (
 							if (!isRunActive(run))
 								yield* Effect.sync(() =>
 									process.stderr.write(
-										`${run.projectName}/${run.presetName} [${shortRunId(run, resolved.runs)}] is not running; replaying its last output.\n`,
+										`${run.projectName} [${shortRunId(run, resolved.runs)}] is not running; replaying its last output.\n`,
 									),
 								);
 							const services = yield* chooseServices(

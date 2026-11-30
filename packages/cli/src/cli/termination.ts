@@ -1,5 +1,10 @@
 export const TERMINATION_POLL_INTERVAL_MS = 25;
 export const TERMINATION_PHASE_TIMEOUT_MS = 5_000;
+/** How long a freshly forked PTY child may take to become its own group leader; `forkpty` returns to the parent before the child's `setsid`, so under load the child can be observed still in the daemon's group. */
+export const LEADER_SETTLE_TIMEOUT_MS = 2_000;
+export const LEADER_SETTLE_POLL_INTERVAL_MS = 5;
+/** How long to wait for the PTY exit event after `ps` or `/proc` reports the service gone. */
+export const EXIT_EVENT_TIMEOUT_MS = 5_000;
 export const DEFAULT_DAEMON_REQUEST_TIMEOUT_MS = 5_000;
 
 /** Overall bound on stopping a run, so one stuck service cannot hold the daemon's request queue. What outlives it is SIGKILLed. */

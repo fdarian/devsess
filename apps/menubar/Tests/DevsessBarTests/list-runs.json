@@ -2,7 +2,6 @@
 	{
 		"runId": "73d69a46-167e-499b-a4a4-126e8a73c530",
 		"projectName": "nisi",
-		"presetName": "desktop",
 		"canonicalCwd": "/Users/example/code/nisi",
 		"invocationCwd": "/Users/example/code/nisi",
 		"configSnapshot": {},
@@ -29,7 +28,6 @@
 	{
 		"runId": "8237c065-51bf-43f9-a8a9-a036f4d7ffb9",
 		"projectName": "atlas",
-		"presetName": "api",
 		"canonicalCwd": "/Users/example/code/atlas",
 		"state": "running",
 		"services": [
@@ -51,7 +49,6 @@
 	{
 		"runId": "17c5ba7b-59e6-4fbc-8ddb-88e6219e586e",
 		"projectName": "docs",
-		"presetName": "dev",
 		"canonicalCwd": "/Users/example/code/docs",
 		"state": "exited",
 		"services": [

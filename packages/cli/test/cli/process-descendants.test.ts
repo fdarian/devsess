@@ -52,7 +52,6 @@ describe('escaped service descendants', () => {
 					params: {
 						runId: 'detached-test',
 						projectName: 'fixture',
-						presetName: 'default',
 						canonicalCwd: directory,
 						invocationCwd: directory,
 						configSnapshot: {},

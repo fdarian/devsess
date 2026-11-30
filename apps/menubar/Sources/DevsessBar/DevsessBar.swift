@@ -17,7 +17,7 @@ struct DevsessBar: App {
                 Task {
                     do {
                         for run in try await DaemonClient().listRuns() {
-                            print("\(run.projectName)/\(run.presetName) \(run.state.rawValue) \(run.canonicalCwd)")
+                            print("\(run.projectName)/\(run.services.map(\.name).joined(separator: ",")) \(run.state.rawValue) \(run.canonicalCwd)")
                         }
                         exit(0)
                     } catch { fputs("\(error.localizedDescription)\n", stderr); exit(1) }

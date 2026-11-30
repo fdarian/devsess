@@ -5,18 +5,18 @@ enum Fixtures {
         let home = NSHomeDirectory()
         let json = """
         [
-          {"runId":"a","projectName":"nisi","presetName":"desktop","canonicalCwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","services":[
+          {"runId":"a","projectName":"nisi","canonicalCwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","services":[
             {"name":"desktop","command":"bun run scripts/dev.ts","cwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","children":[{"name":"vite","ports":{"http":50016}},{"name":"postgres","ports":{"postgres":5432}}],"memoryBytes":1288490188,"published":{"value":{"url":"http://localhost:50016/"}}}
           ]},
-          {"runId":"b","projectName":"devsess","presetName":"docs","canonicalCwd":"\(home)/.claude/worktrees/devsess/docs-site","state":"starting","services":[
+          {"runId":"b","projectName":"devsess","canonicalCwd":"\(home)/.claude/worktrees/devsess/docs-site","state":"starting","services":[
             {"name":"docs","command":"bun run docs --host 127.0.0.1","cwd":"\(home)/.claude/worktrees/devsess/docs-site","state":"starting","memoryBytes":90177536}
           ]},
-          {"runId":"c","projectName":"atlas","presetName":"api","canonicalCwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","services":[
+          {"runId":"c","projectName":"atlas","canonicalCwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","services":[
             {"name":"api","command":"bun run src/server.ts --watch","cwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","children":[{"name":"hatchet","ports":{"http":63294,"grpc":63295}},{"name":"postgres","ports":{"postgres":5432}}],"memoryBytes":356515840,"published":{"value":{"url":"http://localhost:3000/"}}},
             {"name":"worker","command":"bun run src/worker.ts --queue background","cwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"failed","children":[{"name":"hatchet","ports":{"grpc":63295,"http":63294}}],"exitCode":1,"memoryBytes":90177536}
           ]},
-          {"runId":"d","projectName":"old-site","presetName":"dev","canonicalCwd":"\(home)/code/old-site","state":"exited","services":[{"name":"web","command":"bun dev","cwd":"\(home)/code/old-site","state":"exited","exitCode":0}]},
-          {"runId":"e","projectName":"nisi","presetName":"tests","canonicalCwd":"\(home)/code/nisi","state":"exited","services":[{"name":"test","command":"bun test --watch","cwd":"\(home)/code/nisi","state":"exited","exitCode":0}]}
+          {"runId":"d","projectName":"old-site","canonicalCwd":"\(home)/code/old-site","state":"exited","services":[{"name":"web","command":"bun dev","cwd":"\(home)/code/old-site","state":"exited","exitCode":0}]},
+          {"runId":"e","projectName":"nisi","canonicalCwd":"\(home)/code/nisi","state":"exited","services":[{"name":"test","command":"bun test --watch","cwd":"\(home)/code/nisi","state":"exited","exitCode":0}]}
         ]
         """
         return try! JSONDecoder().decode([RunRecord].self, from: Data(json.utf8))
@@ -25,7 +25,7 @@ enum Fixtures {
     static let twoServices: RunRecord = {
         let cwd = "\(NSHomeDirectory())/.claude/worktrees/atlas/feat-auth"
         let json = """
-        {"runId":"two-services","projectName":"atlas","presetName":"api","canonicalCwd":"\(cwd)","state":"running","services":[
+        {"runId":"two-services","projectName":"atlas","canonicalCwd":"\(cwd)","state":"running","services":[
           {"name":"api","command":"bun run src/server.ts --watch","cwd":"\(cwd)","state":"running","memoryBytes":356515840,"published":{"value":{"url":"http://localhost:52454/"}}},
           {"name":"web","command":"bun run web","cwd":"\(cwd)","state":"running","memoryBytes":224395264,"published":{"value":{"url":"http://localhost:52460/"}}}
         ]}
@@ -62,7 +62,7 @@ enum Fixtures {
                 exitCode: nil, signal: nil, published: nil, memoryBytes: Double(86 + index * 30) * 1_048_576
             )
             return RunRecord(
-                runId: "active-\(index)", projectName: "mockingbird", presetName: "default",
+                runId: "active-\(index)", projectName: "mockingbird",
                 canonicalCwd: cwd, state: .running, services: [service]
             )
         }

@@ -57,7 +57,7 @@ export const orphanRemedy = (
 	service: ServiceRecord,
 	processGroupId: number,
 ) =>
-	`Service ${service.name} in run ${run.runId} (${run.projectName}/${run.presetName}) has an unverified process group ${processGroupId}. Run \`kill -TERM -${processGroupId}\` manually, or run \`devsess stop --force\` to terminate it and unblock the preset.`;
+	`Service ${service.name} in run ${run.runId} (${run.projectName}) has an unverified process group ${processGroupId}. Run \`kill -TERM -${processGroupId}\` manually, or run \`devsess stop --force\` to terminate it and unblock the run.`;
 
 export const stoppedExit = (
 	live: LiveService | undefined,

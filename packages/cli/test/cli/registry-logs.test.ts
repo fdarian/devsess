@@ -16,7 +16,6 @@ import { makeTempDir } from '../support/temp-dir';
 const run = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'workspace',
-	presetName: 'dev',
 	canonicalCwd: '/workspace',
 	invocationCwd: '/workspace/apps/web',
 	configSnapshot: { projects: {} },
@@ -32,7 +31,7 @@ const run = (runId: string): RunRecord => ({
 
 describe('Registry', () => {
 	it.effect(
-		'keeps the latest finished run per project, preset, and checkout and removes older logs',
+		'keeps the latest finished run per project and checkout and removes older logs',
 		() =>
 			runTest(
 				Effect.gen(function* () {
@@ -45,7 +44,6 @@ describe('Registry', () => {
 					);
 					const old = crypto.randomUUID();
 					const current = crypto.randomUUID();
-					const differentPreset = crypto.randomUUID();
 					const differentCwd = crypto.randomUUID();
 					const active = crypto.randomUUID();
 					const orphan = crypto.randomUUID();
@@ -67,16 +65,12 @@ describe('Registry', () => {
 						finished(old, '2026-09-09T00:00:00.000Z'),
 						finished(current, '2026-09-10T00:00:00.000Z'),
 						{
-							...finished(differentPreset, '2026-09-09T00:00:00.000Z'),
-							presetName: 'other',
-						},
-						{
 							...finished(differentCwd, '2026-09-09T00:00:00.000Z'),
 							canonicalCwd: '/another',
 						},
 						{
 							...run(active),
-							presetName: 'active',
+							canonicalCwd: '/active-checkout',
 							services: [
 								{
 									name: 'web',
@@ -89,6 +83,7 @@ describe('Registry', () => {
 						},
 						{
 							...run(orphan),
+							canonicalCwd: '/orphan-checkout',
 							services: [
 								{
 									name: 'web',
@@ -110,7 +105,6 @@ describe('Registry', () => {
 					yield* registry.prune;
 					expect((yield* registry.list).map((record) => record.runId)).toEqual([
 						current,
-						differentPreset,
 						differentCwd,
 						active,
 						orphan,
@@ -118,13 +112,7 @@ describe('Registry', () => {
 					expect(yield* fileSystem.exists(path.join(logsDirectory, old))).toBe(
 						false,
 					);
-					for (const id of [
-						current,
-						differentPreset,
-						differentCwd,
-						active,
-						orphan,
-					])
+					for (const id of [current, differentCwd, active, orphan])
 						expect(yield* fileSystem.exists(path.join(logsDirectory, id))).toBe(
 							true,
 						);
@@ -212,35 +200,33 @@ describe('Registry', () => {
 		expect(refreshService(service, 'dead').signal).toBeUndefined();
 	});
 
-	it.effect(
-		'atomically reserves the project, preset, and checkout identity',
-		() =>
-			runTest(
-				Effect.gen(function* () {
-					const dataDirectory = yield* makeTempDir;
-					const path = yield* Path;
-					const registry = yield* Registry.pipe(
-						Effect.provide(
-							Registry.layer({
-								dataDirectory,
-								logsDirectory: path.join(dataDirectory, 'logs'),
-							}),
-						),
-					);
-					const exit = yield* Effect.exit(
-						Effect.all(
-							[registry.reserve(run('first')), registry.reserve(run('second'))],
-							{ concurrency: 'unbounded' },
-						),
-					);
-					expect(exit._tag).toBe('Failure');
-					expect((yield* registry.list).map((record) => record.runId)).toEqual([
-						'first',
-					]);
-				}),
-			),
+	it.effect('atomically reserves the project and checkout identity', () =>
+		runTest(
+			Effect.gen(function* () {
+				const dataDirectory = yield* makeTempDir;
+				const path = yield* Path;
+				const registry = yield* Registry.pipe(
+					Effect.provide(
+						Registry.layer({
+							dataDirectory,
+							logsDirectory: path.join(dataDirectory, 'logs'),
+						}),
+					),
+				);
+				const exit = yield* Effect.exit(
+					Effect.all(
+						[registry.reserve(run('first')), registry.reserve(run('second'))],
+						{ concurrency: 'unbounded' },
+					),
+				);
+				expect(exit._tag).toBe('Failure');
+				expect((yield* registry.list).map((record) => record.runId)).toEqual([
+					'first',
+				]);
+			}),
+		),
 	);
-	it.effect('allows the same project and preset in another checkout', () =>
+	it.effect('allows the same project in another checkout', () =>
 		runTest(
 			Effect.gen(function* () {
 				const dataDirectory = yield* makeTempDir;
@@ -264,6 +250,33 @@ describe('Registry', () => {
 				]);
 			}),
 		),
+	);
+
+	it.effect(
+		'reads a record persisted with a preset name by an older version',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const dataDirectory = yield* makeTempDir;
+					const path = yield* Path;
+					const fileSystem = yield* FileSystem;
+					yield* fileSystem.writeFileString(
+						path.join(dataDirectory, 'running.json'),
+						JSON.stringify([{ ...run('legacy'), presetName: 'dev' }]),
+					);
+					const registry = yield* Registry.pipe(
+						Effect.provide(
+							Registry.layer({
+								dataDirectory,
+								logsDirectory: path.join(dataDirectory, 'logs'),
+							}),
+						),
+					);
+					const legacy = yield* registry.get('legacy');
+					expect(legacy.runId).toBe('legacy');
+					expect('presetName' in legacy).toBe(false);
+				}),
+			),
 	);
 });
 

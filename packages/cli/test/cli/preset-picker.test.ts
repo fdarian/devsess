@@ -14,20 +14,29 @@ import {
 import type { QualifiedPreset } from '../../src/cli/selection';
 import { runTest } from '../support/run-test';
 
-const preset = (projectName: string, presetName: string): QualifiedPreset => ({
+const preset = (
+	projectName: string,
+	presetName: string,
+	services: readonly [string, ...Array<string>] = ['web'],
+): QualifiedPreset => ({
 	projectName,
 	presetName,
-	preset: { services: { web: { command: 'sleep 60' } } },
+	preset: services,
 });
 
 const started = (
 	projectName: string,
-	presetName: string,
+	services: ReadonlyArray<string>,
 	startedAt: string,
 ) => ({
 	projectName,
-	presetName,
 	startedAt,
+	services: services.map((name) => ({
+		name,
+		command: `run ${name}`,
+		cwd: '/work',
+		state: 'running' as const,
+	})),
 });
 
 const scriptedTerminal = (keys: ReadonlyArray<UserInput>) =>
@@ -53,17 +62,17 @@ const key = (name: string, ctrl: boolean): UserInput => ({
 });
 
 describe('preset picker', () => {
-	it('orders presets by their latest start, leaving unused ones in config order', () => {
-		const browser = preset('nisi', 'browser');
-		const desktop = preset('nisi', 'desktop');
-		const storybook = preset('nisi', 'storybook');
+	it('orders presets by the latest run that holds their services, leaving unused ones in config order', () => {
+		const browser = preset('nisi', 'browser', ['browser']);
+		const desktop = preset('nisi', 'desktop', ['desktop']);
+		const storybook = preset('nisi', 'storybook', ['storybook']);
 		const ordered = byRecentUse(
 			[browser, desktop, storybook],
 			[
-				started('nisi', 'browser', '2026-10-01T00:00:00.000Z'),
-				started('nisi', 'desktop', '2026-10-09T00:00:00.000Z'),
-				started('nisi', 'browser', '2026-09-01T00:00:00.000Z'),
-				started('other', 'storybook', '2026-10-10T00:00:00.000Z'),
+				started('nisi', ['browser'], '2026-10-01T00:00:00.000Z'),
+				started('nisi', ['desktop'], '2026-10-09T00:00:00.000Z'),
+				started('nisi', ['browser'], '2026-09-01T00:00:00.000Z'),
+				started('other', ['storybook'], '2026-10-10T00:00:00.000Z'),
 			],
 		);
 		expect(ordered).toEqual([desktop, browser, storybook]);

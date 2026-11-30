@@ -15,7 +15,7 @@ Apple Silicon macOS, or Linux (x64/arm64). Services themselves can run under any
 In a checkout with a devsess config:
 
 ```bash
-devsess start      # start a preset
+devsess start      # start services or a preset
 devsess status     # see what's running
 devsess tail       # read output
 devsess stop

@@ -28,7 +28,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'failed-run',
 	projectName: 'mockingbird',
-	presetName: 'default',
 	canonicalCwd: '/work/mock',
 	invocationCwd: '/work/mock',
 	configSnapshot: {},
@@ -210,7 +209,7 @@ describe('failed run diagnostics', () => {
 					expect(lines[0]).toBe('line 2');
 					expect(lines[9]).toBe('line 11');
 					expect(formatStartFailure(run, service, lines)).toContain(
-						'devsess tail failed-r --service web',
+						'devsess tail mockingbird/web --run failed-r',
 					);
 					expect(
 						vi.mocked(openDaemonStream).mock.calls[0]?.[0].request.method,
@@ -232,9 +231,9 @@ describe('failed run diagnostics', () => {
 	});
 
 	it('explains finished attachments with each exit status and exact tail command', () => {
-		const message = finishedAttachError(run, { service: 'web' }).message;
+		const message = finishedAttachError(run, { names: ['web'] }).message;
 		expect(message).toContain('web: failed (exit 1)');
-		expect(message).toContain('devsess tail failed-r --service web');
+		expect(message).toContain('devsess tail mockingbird/web --run failed-r');
 		expect(message).not.toContain('engine:');
 	});
 });

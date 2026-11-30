@@ -28,7 +28,6 @@ afterEach(() => {
 const run: RunRecord = {
 	runId: 'run',
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -60,7 +59,7 @@ describe('stop command', () => {
 				vi.mocked(chooseRun).mockReturnValue(
 					Effect.succeed({
 						...run,
-						selection: { local: true, label: 'project/dev [run]' },
+						selection: { local: true, label: 'project [run]' },
 					}),
 				);
 				let timeout: number | undefined;
@@ -71,12 +70,12 @@ describe('stop command', () => {
 					},
 				);
 				vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-				yield* stop({});
+				yield* stop({ names: [] });
 				expect(timeout).toBe(STOP_REQUEST_TIMEOUT_MS);
 				expect(vi.mocked(callDaemon).mock.calls.at(-1)?.[1].method).toBe(
 					'stopRun',
 				);
-				yield* stop({ service: 'web', force: true });
+				yield* stop({ names: ['web'], force: true });
 				expect(vi.mocked(callDaemon).mock.calls.at(-1)?.[1]).toMatchObject({
 					method: 'stopServices',
 					params: { runId: 'run', serviceNames: ['web'], force: true },

@@ -25,6 +25,7 @@ import { captureInvocation } from '../project-matching';
 import { RunResponseSchema } from '../protocol';
 import { isRunActive, type RunRecord } from '../registry';
 import { shortRunId } from '../run-id';
+import { runConfiguresName, runSelectsNames } from '../selection';
 import { selfInvocationArguments, stableExecPath } from '../self-invocation';
 
 export class CommandError extends Schema.TaggedError<CommandError>()(
@@ -37,8 +38,7 @@ export class CommandError extends Schema.TaggedError<CommandError>()(
 export type CommandOptions = {
 	configPath?: string;
 	project?: string;
-	service?: string;
-	preset?: string;
+	names: ReadonlyArray<string>;
 	runId?: string;
 	allServices?: boolean;
 	force?: boolean;
@@ -221,12 +221,10 @@ const runChoices = (
 	allRuns: ReadonlyArray<RunRecord>,
 ) =>
 	runs.map((run) => {
-		const name = `${run.projectName}/${run.presetName}`;
+		const name = run.projectName;
 		const duplicated = runs.some(
 			(other) =>
-				other.runId !== run.runId &&
-				other.projectName === run.projectName &&
-				other.presetName === run.presetName,
+				other.runId !== run.runId && other.projectName === run.projectName,
 		);
 		const shortId = shortRunId(run, allRuns);
 		const location = duplicated ? ` — ${run.canonicalCwd}` : '';
@@ -235,7 +233,7 @@ const runChoices = (
 			label: duplicated
 				? `${name} [${shortId}]${location} started ${run.startedAt}`
 				: `${name} [${shortId}]`,
-			selector: duplicated ? ` --run ${shortId}` : '',
+			selector: ` --run ${shortId}`,
 		};
 	});
 
@@ -245,10 +243,40 @@ const spansCheckouts = (runs: ReadonlyArray<RunRecord>) =>
 			(other) =>
 				other.runId !== run.runId &&
 				other.projectName === run.projectName &&
-				other.presetName === run.presetName &&
 				other.canonicalCwd !== run.canonicalCwd,
 		),
 	);
+
+/** Splits `[project/]name` selectors; every qualifier must agree with the others and with `--project`. */
+export const parseSelectors = (
+	options: Pick<CommandOptions, 'project' | 'names'>,
+) =>
+	Effect.gen(function* () {
+		const names: Array<string> = [];
+		const qualifiers = new Set<string>();
+		for (const selector of options.names) {
+			const parts = selector.split('/');
+			const name = parts.at(-1);
+			const qualifier = parts.at(0);
+			if (
+				name === undefined ||
+				parts.length > 2 ||
+				parts.some((part) => part.length === 0)
+			)
+				return yield* new CommandError({
+					message: `Invalid selector ${selector}. Use a service, a preset, or project/name.`,
+				});
+			if (parts.length === 2 && qualifier !== undefined)
+				qualifiers.add(qualifier);
+			if (!names.includes(name)) names.push(name);
+		}
+		if (options.project !== undefined) qualifiers.add(options.project);
+		if (qualifiers.size > 1)
+			return yield* new CommandError({
+				message: `Conflicting projects: ${[...qualifiers].join(', ')}.`,
+			});
+		return { project: [...qualifiers][0], names };
+	});
 
 export const chooseRun = (
 	runs: ReadonlyArray<RunRecord>,
@@ -257,61 +285,61 @@ export const chooseRun = (
 	interactive = process.stdin.isTTY === true && process.stdout.isTTY === true,
 	local: ReadonlyArray<RunRecord> = runs,
 	finished: ReadonlyArray<RunRecord> = [],
+): Effect.Effect<ChosenRun, CommandError, FileSystem | Path | Terminal> =>
+	parseSelectors(options).pipe(
+		Effect.flatMap((selectors) =>
+			chooseRunFor(
+				selectors,
+				runs,
+				options,
+				command,
+				interactive,
+				local,
+				finished,
+			),
+		),
+	);
+
+const chooseRunFor = (
+	selectors: { project: string | undefined; names: ReadonlyArray<string> },
+	runs: ReadonlyArray<RunRecord>,
+	options: CommandOptions,
+	command: string,
+	interactive: boolean,
+	local: ReadonlyArray<RunRecord>,
+	finished: ReadonlyArray<RunRecord>,
 ): Effect.Effect<ChosenRun, CommandError, FileSystem | Path | Terminal> => {
 	const active = runs.filter(isRunActive);
-	const parts = options.preset?.split('/');
-	if (
-		parts !== undefined &&
-		(parts.length > 2 || parts.some((part) => part.length === 0))
-	)
-		return new CommandError({
-			message: `Invalid selector ${options.preset}. Use a run ID, preset, or project/preset.`,
-		});
-	const positionalProject = parts?.length === 2 ? parts[0] : undefined;
-	if (
-		positionalProject !== undefined &&
-		options.project !== undefined &&
-		positionalProject !== options.project
-	)
-		return new CommandError({
-			message: `--project ${options.project} conflicts with ${options.preset}.`,
-		});
-	const projectName =
-		positionalProject === undefined ? options.project : positionalProject;
+	const projectName = selectors.project;
+	const names = selectors.names;
+	const requested = options.names.join(' ');
 	const knownRuns = [...active, ...finished.filter((run) => !isRunActive(run))];
 	const selected = (run: RunRecord): ChosenRun => ({
 		...run,
 		selection: {
 			local: local.some((candidate) => candidate.runId === run.runId),
-			label: `${run.projectName}/${run.presetName} [${shortRunId(run, knownRuns)}]`,
+			label: `${run.projectName} [${shortRunId(run, knownRuns)}]`,
 		},
 	});
 	const explicit =
-		options.preset !== undefined ||
+		names.length > 0 ||
 		options.project !== undefined ||
 		options.runId !== undefined;
-	const positional = options.preset;
+	const positional = names.length === 1 ? names[0] : undefined;
+	const inProject = (run: RunRecord) =>
+		projectName === undefined || run.projectName === projectName;
 	const positionalRunId =
 		positional !== undefined &&
-		parts?.length === 1 &&
 		!knownRuns.some(
 			(run) =>
-				(projectName === undefined || run.projectName === projectName) &&
-				run.presetName === positional,
+				inProject(run) &&
+				(runSelectsNames(run, [positional]) !== undefined ||
+					runConfiguresName(run, positional)),
 		) &&
-		knownRuns.some(
-			(run) =>
-				(projectName === undefined || run.projectName === projectName) &&
-				run.runId.startsWith(positional),
-		)
+		knownRuns.some((run) => inProject(run) && run.runId.startsWith(positional))
 			? positional
 			: undefined;
-	const presetName =
-		positionalRunId === undefined
-			? parts?.length === 2
-				? parts[1]
-				: options.preset
-			: undefined;
+	const selectedNames = positionalRunId === undefined ? names : [];
 	const runId = positionalRunId === undefined ? options.runId : positionalRunId;
 	if (
 		positionalRunId !== undefined &&
@@ -325,8 +353,9 @@ export const chooseRun = (
 	const filterRuns = (available: ReadonlyArray<RunRecord>) => {
 		const matching = available.filter(
 			(run) =>
-				(projectName === undefined || run.projectName === projectName) &&
-				(presetName === undefined || run.presetName === presetName) &&
+				inProject(run) &&
+				(selectedNames.length === 0 ||
+					runSelectsNames(run, selectedNames) !== undefined) &&
 				(runId === undefined || run.runId.startsWith(runId)),
 		);
 		const exact =
@@ -354,13 +383,13 @@ export const chooseRun = (
 			(runId !== undefined || (explicit && spansCheckouts(recent)))
 		)
 			return new CommandError({
-				message: `Multiple finished runs match ${runId === undefined ? (options.preset ?? options.project) : runId}:\n${runChoices(
+				message: `Multiple finished runs match ${runId === undefined ? (requested.length === 0 ? options.project : requested) : runId}:\n${runChoices(
 					recent,
 					knownRuns,
 				)
 					.map(
 						(choice) =>
-							`  ${choice.label} — devsess ${command} ${choice.run.projectName}/${choice.run.presetName} --run ${shortRunId(choice.run, knownRuns)}`,
+							`  ${choice.label} — devsess ${command} --run ${shortRunId(choice.run, knownRuns)}`,
 					)
 					.join('\n')}`,
 			});
@@ -376,13 +405,13 @@ export const chooseRun = (
 		return new CommandError({
 			message:
 				first === undefined
-					? 'Nothing running in this project. See `devsess list` for available presets.'
-					: `Nothing running in this project. Running elsewhere: ${elsewhere.map((choice) => choice.label).join(', ')}. Use \`devsess ${command} ${first.run.projectName}/${first.run.presetName}\` or \`devsess ${command} ${shortRunId(first.run, knownRuns)}\`.`,
+					? 'Nothing running in this project. See `devsess list` for available services and presets.'
+					: `Nothing running in this project. Running elsewhere: ${elsewhere.map((choice) => choice.label).join(', ')}. Use \`devsess ${command} --project ${first.run.projectName}\` or \`devsess ${command} ${shortRunId(first.run, knownRuns)}\`.`,
 		});
 	}
 	if (candidates.length === 0)
 		return new CommandError({
-			message: `Nothing running matches ${options.preset === undefined ? 'this command' : options.preset}. Running: ${
+			message: `Nothing running matches ${requested.length === 0 ? 'this command' : requested}. Running: ${
 				runChoices(active, knownRuns)
 					.map((choice) => choice.label)
 					.join(', ') || 'none'
@@ -391,7 +420,7 @@ export const chooseRun = (
 	if (interactive)
 		return Prompt.run(
 			Prompt.AutoComplete({
-				message: 'Choose a running preset',
+				message: 'Choose a run',
 				choices: choices.map((choice) => ({
 					title: choice.label,
 					value: selected(choice.run),
@@ -400,11 +429,11 @@ export const chooseRun = (
 		).pipe(
 			Effect.catchTag('QuitError', cancelPicker),
 			Effect.mapError(
-				() => new CommandError({ message: 'Preset selection cancelled' }),
+				() => new CommandError({ message: 'Run selection cancelled' }),
 			),
 		);
 	return new CommandError({
-		message: `Multiple running presets match:\n${choices.map((choice) => `  ${choice.label} — devsess ${command} ${choice.run.projectName}/${choice.run.presetName}${choice.selector}`).join('\n')}\nSee \`devsess status\`.`,
+		message: `Multiple running runs match:\n${choices.map((choice) => `  ${choice.label} — devsess ${command}${choice.selector}`).join('\n')}\nSee \`devsess status\`.`,
 	});
 };
 

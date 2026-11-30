@@ -48,7 +48,6 @@ const start = (
 	params: {
 		runId,
 		projectName: 'project',
-		presetName: 'dev',
 		canonicalCwd: '/tmp',
 		invocationCwd: '/tmp',
 		configSnapshot: {},
@@ -76,7 +75,6 @@ const identity = (pid: number) => ({
 const orphanedRun = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -123,7 +121,6 @@ const finishedRun = (runId: string): RunRecord => ({
 const processlessRun = (runId: string): RunRecord => ({
 	runId,
 	projectName: 'project',
-	presetName: 'dev',
 	canonicalCwd: '/tmp',
 	invocationCwd: '/tmp',
 	configSnapshot: {},
@@ -500,18 +497,9 @@ describe('daemon lifetime and failure handling', () => {
 							),
 						);
 						yield* daemon.request(start('first'));
-						const blocked = yield* Effect.exit(
-							daemon.request(start('blocked')),
-						);
-						expect(Exit.isFailure(blocked)).toBe(true);
-						if (Exit.isFailure(blocked)) {
-							expect(Cause.pretty(blocked.cause)).toContain(
-								'Cannot start project/dev',
-							);
-							expect(Cause.pretty(blocked.cause)).not.toContain(
-								'cannot remove logs',
-							);
-						}
+						const joined = yield* daemon.request(start('blocked'));
+						expect(joined).toMatchObject({ runId: 'first' });
+						expect(state.records.has('blocked')).toBe(false);
 						const stopped = (yield* daemon.request({
 							...stop,
 							params: { runId: 'first' },
@@ -1327,7 +1315,7 @@ describe('daemon lifetime and failure handling', () => {
 						const unrelated = start('unrelated');
 						const started = yield* daemon.request({
 							...unrelated,
-							params: { ...unrelated.params, presetName: 'other' },
+							params: { ...unrelated.params, canonicalCwd: '/elsewhere' },
 						});
 						expect(started).toMatchObject({ runId: 'unrelated' });
 					}).pipe(Effect.provide(state.layer(join(root, 'daemon.sock'))));
@@ -1362,7 +1350,7 @@ describe('daemon lifetime and failure handling', () => {
 	);
 
 	it.live(
-		'refuses duplicate identity when aggregate failed still contains a running service',
+		'joins the live run when the aggregate is failed but a service is still running',
 		() =>
 			runTest(
 				Effect.gen(function* () {
@@ -1385,14 +1373,105 @@ describe('daemon lifetime and failure handling', () => {
 								},
 							],
 						});
-						const result = yield* Effect.exit(
-							daemon.request(start('duplicate')),
-						);
-						expect(Exit.isFailure(result)).toBe(true);
+						const joined = yield* daemon.request(start('duplicate'));
+						expect(joined).toMatchObject({ runId: 'run' });
 						expect(state.records.has('duplicate')).toBe(false);
 					}).pipe(Effect.provide(state.layer(join(root, 'daemon.sock'))));
 				}),
 			),
+	);
+
+	it.live(
+		'adds the requested services that are not running to a live run and skips the running ones',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const root = yield* makeTempDir;
+					const state = fixture();
+					yield* Effect.gen(function* () {
+						const daemon = yield* Daemon;
+						yield* daemon.request(start());
+						expect(createPty).toHaveBeenCalledTimes(1);
+						const request = start('second');
+						const grow = {
+							...request,
+							params: {
+								...request.params,
+								configSnapshot: { revision: 2 },
+								services: [
+									{ name: 'api', command: 'sleep 30', cwd: '/tmp' },
+									...request.params.services,
+								],
+							},
+						};
+						const grown = (yield* daemon.request(grow)) as RunRecord;
+						expect(grown.runId).toBe('run');
+						expect(grown.services.map((service) => service.name)).toEqual([
+							'web',
+							'api',
+						]);
+						expect(grown.services.map((service) => service.state)).toEqual([
+							'running',
+							'running',
+						]);
+						expect(grown.configSnapshot).toEqual({ revision: 2 });
+						expect(createPty).toHaveBeenCalledTimes(2);
+						expect(state.records.has('second')).toBe(false);
+						yield* daemon.request(grow);
+						expect(createPty).toHaveBeenCalledTimes(2);
+					}).pipe(Effect.provide(state.layer(join(root, 'daemon.sock'))));
+				}),
+			),
+	);
+
+	it.live('starts a service of a live run again after it exited', () =>
+		runTest(
+			Effect.gen(function* () {
+				const root = yield* makeTempDir;
+				const state = fixture();
+				const apiTerminal = {
+					...state.terminal,
+					pid: 98766,
+					onExit: vi.fn(() => ({ dispose: () => undefined })),
+				};
+				vi.mocked(createPty)
+					.mockReturnValueOnce(Effect.succeed(state.terminal))
+					.mockReturnValueOnce(Effect.succeed(apiTerminal));
+				yield* Effect.gen(function* () {
+					const daemon = yield* Daemon;
+					const request = start();
+					yield* daemon.request({
+						...request,
+						params: {
+							...request.params,
+							services: [
+								...request.params.services,
+								{ name: 'api', command: 'sleep 30', cwd: '/tmp' },
+							],
+						},
+					});
+					vi.mocked(createPty).mockReturnValue(Effect.succeed(state.terminal));
+					const exitWeb = state.terminal.onExit.mock.calls[0]?.[0];
+					if (exitWeb === undefined)
+						return yield* Effect.die('Missing PTY exit callback');
+					exitWeb({ exitCode: 0 });
+					yield* Effect.gen(function* () {
+						while (
+							(yield* state.registry.get('run')).services[0]?.state !== 'exited'
+						)
+							yield* Effect.sleep('10 millis');
+					}).pipe(Effect.timeout('2 seconds'));
+					state.owns.mockReturnValue(Effect.succeed(false));
+					const again = (yield* daemon.request(start('again'))) as RunRecord;
+					expect(again.runId).toBe('run');
+					expect(again.services.map((service) => service.state)).toEqual([
+						'running',
+						'running',
+					]);
+					expect(createPty).toHaveBeenCalledTimes(3);
+				}).pipe(Effect.provide(state.layer(join(root, 'daemon.sock'))));
+			}),
+		),
 	);
 
 	it.live(

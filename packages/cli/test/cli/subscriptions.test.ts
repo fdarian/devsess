@@ -248,7 +248,6 @@ describe('subscription setup races', () => {
 					const run: RunRecord = {
 						runId: address.runId,
 						projectName: 'project',
-						presetName: 'dev',
 						canonicalCwd: '/tmp',
 						invocationCwd: '/tmp',
 						configSnapshot: {},

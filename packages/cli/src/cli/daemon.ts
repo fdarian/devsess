@@ -21,6 +21,7 @@ import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
 import devsessPackageJson from '../../package.json' with { type: 'json' };
+import { makeAwaitService } from './await-service';
 import { removeOwnPidfile, writeDaemonPidfile } from './bootstrap';
 import {
 	DaemonAlreadyRunning,
@@ -40,7 +41,7 @@ import {
 	PROTOCOL_VERSION,
 	splitFrames,
 } from './protocol';
-import { bestEffortPrune, Registry } from './registry';
+import { bestEffortPrune, observeRegistry, Registry } from './registry';
 import {
 	type ClientRequestMessage,
 	isReadOnlyRequest,
@@ -291,7 +292,7 @@ export const makeDaemon = (options: {
 			return yield* new DaemonError({
 				message: 'Could not determine the daemon script path',
 			});
-		const registry = yield* Registry;
+		const registry = observeRegistry(yield* Registry);
 		const logs = yield* Logs;
 		const processes = yield* Processes;
 		const daemonIdentity = yield* processes.capture(process.pid);
@@ -442,6 +443,7 @@ export const makeDaemon = (options: {
 					pid,
 				}),
 		});
+		const awaiting = makeAwaitService({ registry, terminals, runStart });
 		const dispatcher = makeRequestDispatcher({
 			registry,
 			terminals,
@@ -454,9 +456,28 @@ export const makeDaemon = (options: {
 			runStop,
 			info,
 			requestShutdown,
+			awaiting: {
+				begin: awaiting.awaitService,
+				detach: (message, rest) =>
+					Effect.sync(() => forkLongLived(message, rest)),
+			},
 			reply,
 			fail,
 		});
+		const services = yield* Effect.context<FileSystem | Path | Scope>();
+		/** Runs beside the serial request worker; the fiber is interrupted when its client disconnects. */
+		const longLived = new Map<
+			ClientRequestMessage,
+			Fiber.Fiber<void, unknown>
+		>();
+		const forkLongLived = (
+			message: ClientRequestMessage,
+			rest: Effect.Effect<void, unknown, FileSystem | Path | Scope>,
+		) => {
+			const fiber = Effect.runForkWith(services)(rest);
+			longLived.set(message, fiber);
+			fiber.addObserver(() => longLived.delete(message));
+		};
 		yield* serviceState.reconcile;
 		yield* bestEffortPrune(registry);
 		/** One failed step must not end its loop, or nothing behind it would ever run. */
@@ -530,6 +551,13 @@ export const makeDaemon = (options: {
 			});
 			let remainder = '';
 			const decoder = new StringDecoder('utf8');
+			socket.on('close', () => {
+				for (const message of longLived.keys()) {
+					const fiber = longLived.get(message);
+					if (message.socket === socket && fiber !== undefined)
+						Effect.runFork(Fiber.interrupt(fiber));
+				}
+			});
 			socket.on('data', (chunk) => {
 				const state = sockets.get(socket);
 				if (state === undefined || state.closed) return;
@@ -590,6 +618,15 @@ export const makeDaemon = (options: {
 				);
 				yield* Fiber.interrupt(requestWorker);
 				yield* Fiber.interrupt(lifecycleWorker);
+				const abandonedMessages = [...longLived.keys()];
+				yield* Effect.forEach(
+					[...longLived.values()],
+					(fiber) => Fiber.interrupt(fiber),
+					{ discard: true },
+				);
+				yield* Effect.forEach(abandonedMessages, rejectRequest, {
+					discard: true,
+				});
 				yield* Effect.forEach(readWorkers, Fiber.interrupt, { discard: true });
 				const unanswered = [
 					...(yield* Queue.clear(requestQueue)),

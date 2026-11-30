@@ -86,9 +86,33 @@ awaitRunning<T>(pkg: string): Effect<T>
 
 Whatever JSON you pass to `publishRunning` comes back out of `awaitRunning` unchanged — a port here, but equally a connection string, a signing key, or a tunnel URL generated once per session. Handing it to your own server afterward is the same `env` mechanism as any other startup value — see [Running your dev server](/recipes/dev-server).
 
+## Let the `devsess` CLI start the dependency
+
+Run both scripts through the [`devsess` CLI](/reference/cli) and you don't have to start `packages/db` yourself. Declare both services in the project config, marking the one that publishes:
+
+```json
+{
+	"matcher": { "type": "git", "repo": "acme/shop" },
+	"services": {
+		"db": { "cwd": "packages/db", "command": "bun run dev", "ready": "publish" },
+		"web": { "cwd": "apps/web", "command": "bun run dev" }
+	},
+	"presets": { "default": ["web"] }
+}
+```
+
+`devsess start web` starts only `web`. When `web` reaches `awaitRunning('@repo/db')`, the CLI sees that the directory it resolves to is the `db` service, starts `db` in the same run, waits for it to publish, and hands `web` the published value. `devsess status` shows it as `db (started by web)`. If `db` is already running, `web` gets its value right away. The dependency lives in the dev script, not in the config, so it stays correct for everyone who works in the repo.
+
+Two things follow from this:
+
+- **Publish only once the service is serving.** Publishing means "ready for dependents": `web` starts using the value as soon as it arrives. Call `publishRunning` after migrations have run and the server is listening, not at the top of the script.
+- **`ready: "publish"` is required.** `awaitRunning` on a configured service without it fails immediately with an error naming the service, because the CLI has no way to know when it is ready. If `db` exits before it publishes, the wait fails too, and two services awaiting each other fail with an error listing the cycle.
+
+Stopping is not mirrored: `devsess stop web` leaves `db` running. See [Run your services](/reference/cli/running) for the details.
+
 ## Order doesn't matter
 
-`awaitRunning` watches for the signal file instead of polling for it, and checks once immediately before it starts watching. So it doesn't matter which of the two scripts you start first: if `packages/db` already published by the time `apps/web` asks, `apps/web` sees it right away. If not, `apps/web` waits for the filesystem event instead. Either way it ends up with the same `{ port }` — ordering was never really the point, only a side effect of waiting for state that isn't there yet.
+Without the CLI, `awaitRunning` watches for the signal file instead of polling for it, and checks once immediately before it starts watching. So it doesn't matter which of the two scripts you start first: if `packages/db` already published by the time `apps/web` asks, `apps/web` sees it right away. If not, `apps/web` waits for the filesystem event instead. Either way it ends up with the same `{ port }` — ordering was never really the point, only a side effect of waiting for state that isn't there yet.
 
 ## Easy to get wrong
 
@@ -96,4 +120,4 @@ Whatever JSON you pass to `publishRunning` comes back out of `awaitRunning` unch
 - **`awaitRunning` takes a package name, not a path — unless you want a path.** `awaitRunning('@repo/db')` resolves `@repo/db` via `require.resolve('@repo/db/package.json')`, the same way any other Node import would — so `@repo/db` needs to actually resolve from `apps/web`, which usually means it's a workspace dependency of `apps/web`, or hoisted there by your package manager. A spec starting with `.` or `/` skips that and resolves as a path relative to `<root>` instead, e.g. `awaitRunning('../../packages/db')`.
 - **`awaitRunning` works even if the dependency has never run.** `packages/db`'s `.data` directory might not exist yet — `awaitRunning` creates it before watching, so a first-ever run of `apps/web` waits normally instead of crashing.
 - **There's no timeout.** `awaitRunning` waits forever, by design. If `apps/web` hangs instead of crashing, check whether `packages/db` ever actually calls `publishRunning` — a script that never gets there looks identical to one that's still starting up.
-- **Publishing is what makes this trustworthy.** `publishRunning` writes to a temp file and renames it into place, so `awaitRunning` never reads a half-written file — and it deletes that file the moment its own scope closes, whenever `packages/db`'s script exits, for any reason. A crashed or Ctrl-C'd publisher can't leave a stale "ready" file behind for `apps/web` to trust.
+- **A killed publisher can leave a stale signal.** `publishRunning` writes to a temp file and renames it into place, so `awaitRunning` never reads a half-written file, and it deletes that file when its scope closes, so a script that exits normally or on Ctrl-C cleans up. A `SIGKILL` or a machine crash doesn't: `.data/running.json` stays behind, and the file-based wait returns its old value immediately, possibly a dead port. Under the `devsess` CLI this can't happen for directories that a configured service owns, because the daemon knows whether the process is alive and only returns a value from a live publisher. Directories no configured service owns, and a daemon that predates `awaitService`, fall back to the file wait, which can return a stale file. In those cases, and outside the CLI, delete the stale `.data/running.json` before restarting.

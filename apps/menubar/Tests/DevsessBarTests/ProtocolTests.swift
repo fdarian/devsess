@@ -12,7 +12,7 @@ struct ProtocolTests {
             exitCode: 1, signal: nil, published: nil, children: [shared, postgres])
         let second = ServiceRecord(name: "web", command: "run", cwd: "/tmp", state: .running,
             exitCode: nil, signal: nil, published: nil, children: [reordered, distinct])
-        let run = RunRecord(runId: "flatten", projectName: "test", presetName: "dev",
+        let run = RunRecord(runId: "flatten", projectName: "test",
             canonicalCwd: "/tmp", state: .running, services: [first, second])
         let reported = run.reportedServices
         #expect(reported.map(\.child.name) == ["hatchet", "postgres", "hatchet"])
@@ -29,7 +29,7 @@ struct ProtocolTests {
             ServiceRecord(name: "parent-\(entry.offset)", command: "run", cwd: "/tmp",
                 state: entry.element, exitCode: nil, signal: nil, published: nil, children: [child])
         }
-        let run = RunRecord(runId: "states", projectName: "test", presetName: "dev",
+        let run = RunRecord(runId: "states", projectName: "test",
             canonicalCwd: "/tmp", state: .starting, services: services)
         #expect(run.reportedServices.count == 1)
         #expect(run.reportedServices.first?.state == .starting)
@@ -56,7 +56,7 @@ struct ProtocolTests {
     }
 
     @Test func unknownStatesAndJSONValues() throws {
-        let data = Data(#"{"runId":"x","projectName":"x","presetName":"default","canonicalCwd":"/tmp/x","state":"future","services":[{"name":"x","cwd":"/tmp/x","command":"run","state":"future","published":{"value":[1,2,3]}}]}"#.utf8)
+        let data = Data(#"{"runId":"x","projectName":"x","canonicalCwd":"/tmp/x","state":"future","services":[{"name":"x","cwd":"/tmp/x","command":"run","state":"future","published":{"value":[1,2,3]}}]}"#.utf8)
         let run = try JSONDecoder().decode(RunRecord.self, from: data)
         #expect(run.state == .unknown)
         #expect(run.services[0].state == .unknown)

@@ -62,7 +62,11 @@ export const formatService = (service: ServiceResponse) => {
 		isActive(service.state) && service.memoryBytes !== undefined
 			? ` ${formatMemory(service.memoryBytes)}`
 			: '';
-	return `  ${service.name}: ${state}${readiness}${pid}${memory}${exit}${signal} — ${service.command} (cwd: ${service.cwd})${value}`;
+	const name =
+		service.startedBy === undefined
+			? service.name
+			: `${service.name} (started by ${service.startedBy})`;
+	return `  ${name}: ${state}${readiness}${pid}${memory}${exit}${signal} — ${service.command} (cwd: ${service.cwd})${value}`;
 };
 
 const formatChild = (child: ServiceChild) => {
@@ -96,7 +100,7 @@ export const formatStatus = (
 		if (latest === undefined) return [empty];
 		return [
 			empty,
-			`Last run: ${latest.projectName}/${latest.presetName} [${shortRunId(latest, knownRuns)}] finished (started ${elapsed(latest.startedAt, now)} ago) — ${latest.services.map((service) => `${service.name} ${service.exitCode === undefined ? 'exit unknown' : `exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })}`}`).join(', ')}. See: devsess tail ${runSelector(latest, knownRuns)}`,
+			`Last run: ${latest.projectName} [${shortRunId(latest, knownRuns)}] finished (started ${elapsed(latest.startedAt, now)} ago) — ${latest.services.map((service) => `${service.name} ${service.exitCode === undefined ? 'exit unknown' : `exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })}`}`).join(', ')}. See: devsess tail ${runSelector(latest, knownRuns)}`,
 		];
 	}
 	const detailed = (run: RunRecord) =>
@@ -108,7 +112,6 @@ export const formatStatus = (
 			(other) =>
 				other.runId !== run.runId &&
 				other.projectName === run.projectName &&
-				other.presetName === run.presetName &&
 				other.canonicalCwd !== run.canonicalCwd,
 		)
 			? ` — ${run.canonicalCwd}`
@@ -136,7 +139,7 @@ const formatRunLine = (
 		(service) => service.published !== undefined,
 	);
 	const readiness = ready.length === 0 ? '' : `, ${ready.length} ready`;
-	return `${run.projectName}/${run.presetName} running [${shortRunId(run, knownRuns)}]${location} — up ${elapsed(run.startedAt, now)}, ${run.services.length} ${run.services.length === 1 ? 'service' : 'services'}${readiness}`;
+	return `${run.projectName} running [${shortRunId(run, knownRuns)}]${location} — up ${elapsed(run.startedAt, now)}, ${run.services.length} ${run.services.length === 1 ? 'service' : 'services'}${readiness}`;
 };
 
 const formatRun = (
@@ -145,7 +148,7 @@ const formatRun = (
 	knownRuns: ReadonlyArray<RunRecord>,
 	location: string,
 ) => [
-	`${run.projectName}/${run.presetName} ${isRunActive(run) ? 'running' : 'finished'} [${shortRunId(run, knownRuns)}]${location}`,
+	`${run.projectName} ${isRunActive(run) ? 'running' : 'finished'} [${shortRunId(run, knownRuns)}]${location}`,
 	`  Started: ${run.startedAt}`,
 	...(isRunActive(run) ? [`  Uptime: ${elapsed(run.startedAt, now)}`] : []),
 	...run.services.flatMap((service) => [

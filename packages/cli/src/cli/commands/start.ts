@@ -1,11 +1,11 @@
 import { Cause, Effect, Exit, Queue, Runtime } from 'effect';
 import { callDaemon } from '../client';
 import { serviceExitCode } from '../exit-status';
-import { resolvePreset, toServices } from '../preset-resolution';
+import { resolveStart } from '../preset-resolution';
 import type { DaemonRequest } from '../protocol';
 import { formatPublishedValue } from '../published-value';
 import { isRunActive, type RunRecord, type ServiceRecord } from '../registry';
-import { runSelector, shortRunId } from '../run-id';
+import { serviceSelector, shortRunId } from '../run-id';
 import { openDaemonStream } from '../terminal';
 import type { CommandOptions } from './daemon';
 import {
@@ -123,7 +123,7 @@ export const watchStart = (
 						warned = true;
 						yield* Effect.sync(() =>
 							process.stderr.write(
-								`Still waiting for readiness: ${pending.join(', ')}\n${pending.map((name) => `  devsess tail ${runSelector(run, runs)} --service ${name}`).join('\n')}\n`,
+								`Still waiting for readiness: ${pending.join(', ')}\n${pending.map((name) => `  devsess tail ${serviceSelector(run, runs, name)}`).join('\n')}\n`,
 							),
 						);
 					}
@@ -167,7 +167,7 @@ export const formatStartFailure = (
 	lines: ReadonlyArray<string>,
 	runs: ReadonlyArray<RunRecord> = [run],
 ) =>
-	`${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}\n${lines.map((line) => `    ${line}`).join('\n')}\n  See: devsess tail ${runSelector(run, runs)} --service ${service.name}`;
+	`${service.name}: ${service.state}${service.exitCode === undefined ? ' (exit status unknown)' : ` (exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })})`}\n${lines.map((line) => `    ${line}`).join('\n')}\n  See: devsess tail ${serviceSelector(run, runs, service.name)}`;
 
 const clientEnvironment = () =>
 	Object.fromEntries(
@@ -177,6 +177,28 @@ const clientEnvironment = () =>
 			return value === undefined || key === undefined ? [] : [[key, value]];
 		}),
 	);
+
+/** A run is identified by its project and project root, so every directory of a project joins the same run. `canonicalCwd` carries the root; `invocationCwd` stays the directory the command was run from. */
+export const startRunParams = (
+	resolved: Pick<
+		Effect.Success<ReturnType<typeof resolveStart>>,
+		'invocation' | 'project' | 'services'
+	>,
+	runId: string,
+	environment: Readonly<Record<string, string>>,
+): Extract<DaemonRequest, { readonly method: 'startRun' }>['params'] => ({
+	runId,
+	projectName: resolved.project.projectName,
+	canonicalCwd: resolved.project.projectRoot,
+	invocationCwd: resolved.invocation.invocationCwd,
+	configSnapshot: {
+		projectName: resolved.project.projectName,
+		projectRoot: resolved.project.projectRoot,
+		project: resolved.project.project,
+	},
+	environment,
+	services: resolved.services,
+});
 
 const recentRuns = Effect.gen(function* () {
 	const location = yield* resolveDaemonLocation;
@@ -189,30 +211,18 @@ const recentRuns = Effect.gen(function* () {
 	}).pipe(Effect.flatMap(decodeRunListResponse));
 });
 
-/** Starts a selected preset after capturing the client environment at this boundary. */
+/** Starts the named services and presets after capturing the client environment at this boundary. */
 export const start = (options: CommandOptions, interactive: boolean) =>
 	Effect.gen(function* () {
-		const resolved = yield* resolvePreset(options, interactive, recentRuns);
+		const resolved = yield* resolveStart(options, interactive, recentRuns);
+		const projectName = resolved.project.projectName;
 		const location = yield* resolveDaemonLocation;
 		yield* ensureDaemon(location);
 		const request: DaemonRequest = {
 			version: 1,
 			requestId: requestId(),
 			method: 'startRun',
-			params: {
-				runId: requestId(),
-				projectName: resolved.preset.projectName,
-				presetName: resolved.preset.presetName,
-				canonicalCwd: resolved.invocation.canonicalCwd,
-				invocationCwd: resolved.invocation.invocationCwd,
-				configSnapshot: {
-					projectName: resolved.preset.projectName,
-					presetName: resolved.preset.presetName,
-					preset: resolved.preset.preset,
-				},
-				environment: clientEnvironment(),
-				services: toServices(resolved.preset.preset, resolved.invocation),
-			},
+			params: startRunParams(resolved, requestId(), clientEnvironment()),
 		};
 		const run = yield* callDaemon(location.socketPath, request).pipe(
 			Effect.mapError(
@@ -229,21 +239,26 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 			),
 			Effect.flatMap(decodeRunResponse),
 		);
-		const awaited =
-			resolved.preset.preset.awaitPublish === true
-				? new Set(
-						Object.entries(resolved.preset.preset.services)
-							.filter((entry) => entry[1].awaitPublish !== false)
-							.map((entry) => entry[0]),
-					)
-				: undefined;
-		if (awaited !== undefined && awaited.size > 0)
+		const publishers = resolved.services
+			.filter((service) => service.awaitPublish)
+			.map((service) => service.name);
+		const requested = new Set(resolved.services.map((service) => service.name));
+		const awaited = publishers.length > 0 ? new Set(publishers) : undefined;
+		if (awaited !== undefined)
 			yield* write(
 				`Waiting for ${[...awaited].join(', ')} to publish readiness…`,
 			);
-		const watched = yield* watchStart(location.socketPath, run, awaited);
+		const watched = yield* watchStart(
+			location.socketPath,
+			run,
+			awaited,
+			requested,
+		);
 		const observed = watched.run;
-		const exited = observed.services.filter(isFinished);
+		const requestedServices = observed.services.filter((service) =>
+			requested.has(service.name),
+		);
+		const exited = requestedServices.filter(isFinished);
 		const report = yield* Effect.forEach(exited, (service) =>
 			Effect.gen(function* () {
 				const output = yield* Effect.exit(
@@ -262,14 +277,14 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 		if (
 			missingReadiness ||
 			(awaited === undefined &&
-				observed.services.length > 0 &&
-				observed.services.every(isFailure))
+				requestedServices.length > 0 &&
+				requestedServices.every(isFailure))
 		)
 			return yield* new CommandError({
-				message: `Run ${observed.projectName}/${observed.presetName} [${shortRunId(observed, watched.runs)}] failed shortly after start:\n  ${summary}`,
+				message: `Run ${observed.projectName} [${shortRunId(observed, watched.runs)}] failed shortly after start:\n  ${summary}`,
 			});
 		yield* write(
-			`Started ${resolved.preset.projectName}/${resolved.preset.presetName}: ${run.runId}`,
+			`Started ${[...requested].join(', ')} in ${projectName}: ${run.runId}`,
 		);
 		if (report.length > 0)
 			yield* Effect.sync(() =>
