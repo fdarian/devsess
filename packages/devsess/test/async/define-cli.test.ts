@@ -3,11 +3,19 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeRuntime, NodeServices } from '@effect/platform-node';
 import { describe, expect, it } from '@effect/vitest';
+import { Effect } from 'effect';
 import { generateSlug } from 'random-word-slugs';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { defineDevCli } from '../../src/async/define-cli';
 import { createDevSessions } from '../../src/async/dev-sessions';
 import { unwrapSession } from '../../src/async/session';
+import {
+	type DaemonRequest,
+	daemonEnvironment,
+	respond,
+	serve,
+} from '../support/fake-daemon';
+import { runTest } from '../support/run-test';
 
 const testPlatform = {
 	services: NodeServices.layer,
@@ -209,5 +217,65 @@ describe('defineDevCli (async)', () => {
 
 			expect(reused.name).toBe(cliSessionName);
 		},
+	);
+
+	it.live(
+		'ctx.publishRunning reports to the daemon and unpublishes when run ends',
+		() =>
+			runTest(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const rootDir = makeTempDir();
+						const socketPath = join(rootDir, 'daemon.sock');
+						const requests: Array<DaemonRequest> = [];
+						daemonEnvironment(socketPath);
+						yield* Effect.addFinalizer(() =>
+							Effect.sync(() => vi.unstubAllEnvs()),
+						);
+						yield* serve(socketPath, (request, socket) => {
+							requests.push(request);
+							respond(socket, request, { ok: true });
+						});
+
+						yield* Effect.promise(() =>
+							invokeAsyncCli({
+								dir: rootDir,
+								run: async (ctx) => {
+									await ctx.publishRunning({ url: 'http://localhost:4000' });
+									expect(requests.map((request) => request.method)).toEqual([
+										'publish',
+									]);
+								},
+							}),
+						);
+						yield* Effect.promise(() =>
+							waitUntil(() =>
+								requests.some((request) => request.method === 'unpublish'),
+							),
+						);
+
+						expect(requests[0]).toMatchObject({
+							method: 'publish',
+							params: {
+								runId: 'run-123',
+								service: 'web',
+								instanceId: 'instance',
+								value: { url: 'http://localhost:4000' },
+							},
+						});
+						expect(requests[1]).toMatchObject({
+							method: 'unpublish',
+							params: {
+								runId: 'run-123',
+								service: 'web',
+								instanceId: 'instance',
+							},
+						});
+						expect(existsSync(join(rootDir, '.data', 'running.json'))).toBe(
+							false,
+						);
+					}),
+				),
+			),
 	);
 });

@@ -4,9 +4,8 @@ import type { Path } from 'effect/Path';
 import type { ChildProcessSpawner } from 'effect/process/ChildProcessSpawner';
 import {
 	awaitRunningAt,
-	publishRunningSignal,
+	publishRunningAt,
 	resolveSiblingDir,
-	runningSignalPath,
 } from '../dev/running-signal';
 import { getStickyPort } from '../dev/sticky-port';
 import { runManagedSubprocess } from '../dev/subprocess';
@@ -68,9 +67,7 @@ export const defineDevCli = (config: {
 					runManagedSubprocess: (...args) =>
 						Effect.runPromiseWith(services)(runManagedSubprocess(...args)),
 					publishRunning: (data) =>
-						Effect.runPromiseWith(services)(
-							publishRunningSignal(runningSignalPath(config.dir), data),
-						),
+						Effect.runPromiseWith(services)(publishRunningAt(config.dir, data)),
 					awaitRunning: <T>(pkg: string) =>
 						Effect.runPromiseWith(services)(
 							awaitRunningAt<T>(resolveSiblingDir(pkg, config.dir)),

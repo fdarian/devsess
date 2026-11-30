@@ -1,5 +1,4 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { createServer, type Server, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Effect, Exit } from 'effect';
@@ -8,60 +7,14 @@ import { AwaitRunningError } from '../../src/dev/daemon-await';
 import { sendDaemonRequest } from '../../src/dev/daemon-client';
 import { awaitRunning, runningSignalPath } from '../../src/dev/running-signal';
 import { makeTestDevSessionsLayer } from '../support/dev-sessions-layer';
+import {
+	type DaemonRequest,
+	daemonEnvironment,
+	respond,
+	serve,
+} from '../support/fake-daemon';
 import { runTest } from '../support/run-test';
 import { makeTempDir } from '../support/temp-dir';
-
-type AwaitRequest = {
-	readonly version: number;
-	readonly requestId: string;
-	readonly method: string;
-	readonly params: {
-		readonly runId: string;
-		readonly service: string;
-		readonly instanceId?: string;
-		readonly dir: string;
-	};
-};
-
-const serve = (
-	socketPath: string,
-	onRequest: (request: AwaitRequest, socket: Socket) => void,
-) =>
-	Effect.acquireRelease(
-		Effect.tryPromise({
-			try: () =>
-				new Promise<Server>((resolve, reject) => {
-					const server = createServer((socket) => {
-						let input = '';
-						socket.on('data', (chunk) => {
-							input += chunk.toString();
-							const boundary = input.indexOf('\n');
-							if (boundary === -1) return;
-							onRequest(
-								JSON.parse(input.slice(0, boundary)) as AwaitRequest,
-								socket,
-							);
-						});
-					});
-					server.once('error', reject);
-					server.listen(socketPath, () => resolve(server));
-				}),
-			catch: (cause) => new Error('Could not open test socket', { cause }),
-		}),
-		(server) => Effect.sync(() => server.close()),
-	);
-
-const respond = (socket: Socket, request: AwaitRequest, body: object) =>
-	socket.end(
-		`${JSON.stringify({ version: 1, requestId: request.requestId, ...body })}\n`,
-	);
-
-const daemonEnvironment = (socketPath: string) => {
-	vi.stubEnv('DEVSESS_SOCKET', socketPath);
-	vi.stubEnv('DEVSESS_RUN_ID', 'run-123');
-	vi.stubEnv('DEVSESS_SERVICE', 'web');
-	vi.stubEnv('DEVSESS_INSTANCE_ID', 'instance');
-};
 
 describe('awaitRunning under a daemon', () => {
 	afterEach(() => {
@@ -76,7 +29,7 @@ describe('awaitRunning under a daemon', () => {
 					Effect.gen(function* () {
 						const root = yield* makeTempDir;
 						const socketPath = join(root, 'daemon.sock');
-						const requests: Array<AwaitRequest> = [];
+						const requests: Array<DaemonRequest> = [];
 						daemonEnvironment(socketPath);
 						yield* serve(socketPath, (request, socket) => {
 							requests.push(request);

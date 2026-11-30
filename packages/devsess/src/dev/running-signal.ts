@@ -97,14 +97,24 @@ export const awaitRunningSignal = <T>(
 	);
 
 /**
+ * Publishes `value` at the running-signal file of the package in `dir` and, when
+ * launched by a devsess daemon, reports it to the daemon. Both are undone when
+ * the enclosing scope closes.
+ */
+export const publishRunningAt = (dir: string, value: unknown) =>
+	Effect.gen(function* () {
+		yield* publishRunningSignal(runningSignalPath(dir), value);
+		yield* publishDaemonReadiness(value);
+	});
+
+/**
  * Publishes `value` at the project root's running-signal file, so a sibling package's
  * dev script can `awaitRunning` it. Removed when the enclosing scope closes.
  */
 export const publishRunning = (value: unknown) =>
 	Effect.gen(function* () {
 		const sessions = yield* DevSessions;
-		yield* publishRunningSignal(runningSignalPath(sessions.dir), value);
-		yield* publishDaemonReadiness(value);
+		yield* publishRunningAt(sessions.dir, value);
 	});
 
 /**
