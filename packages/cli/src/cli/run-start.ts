@@ -1,4 +1,4 @@
-import { Deferred, Effect, Exit } from 'effect';
+import { Deferred, Effect, Exit, Option } from 'effect';
 import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
@@ -21,6 +21,7 @@ import {
 	type ServiceStateApi,
 	serviceKey,
 } from './service-state';
+import { EXIT_EVENT_TIMEOUT_MS } from './termination';
 
 const parseShellCommand = (command: string) =>
 	['/bin/sh', ['-c', command]] as const;
@@ -380,6 +381,16 @@ export const makeRunStart = (options: {
 				options.processes.captureLive(terminal.pid),
 			);
 			if (Exit.isFailure(captured)) {
+				const failure = Exit.findErrorOption(captured);
+				/** A service already gone when its identity is read still exits normally; its PTY exit event just may not have arrived yet. */
+				if (
+					observedExit === undefined &&
+					Option.isSome(failure) &&
+					failure.value.reason === 'exited'
+				)
+					yield* Deferred.await(drained).pipe(
+						Effect.timeoutOption(`${EXIT_EVENT_TIMEOUT_MS} millis`),
+					);
 				if (observedExit !== undefined) {
 					yield* options.output.awaitIdle(address);
 					yield* options.output.close(address);

@@ -101,7 +101,58 @@ const fakeGroup = (
 	return { state, kill };
 };
 
+/** A freshly forked PTY child reports the parent's group until its own `setsid` runs. */
+const fakeForkingChild = (readsBeforeLeading: number) => {
+	let reads = 0;
+	const groupOfNextRead = () => (reads++ < readsBeforeLeading ? 4321 : 98765);
+	vi.mocked(execFile).mockImplementation((...args: Array<unknown>) => {
+		const commandArgs = args[1];
+		const callback = args.at(-1);
+		if (!Array.isArray(commandArgs) || typeof callback !== 'function')
+			throw new Error('Expected process inspection callback');
+		if (commandArgs[0] === '-A') callback(null, '', '');
+		else
+			callback(null, ` S ${groupOfNextRead()} Wed Sep  9 00:00:00 2026\n`, '');
+		return {} as ReturnType<typeof execFile>;
+	});
+	vi.mocked(readFile).mockImplementation(async () => {
+		const fields = Array.from({ length: 20 }, () => '0');
+		fields[2] = String(groupOfNextRead());
+		fields[19] = 'birth';
+		return `98765 (shell) ${fields.join(' ')}`;
+	});
+};
+
 describe('live process group ownership', () => {
+	it.live('waits for a forked child to become its own group leader', () =>
+		Effect.gen(function* () {
+			fakeForkingChild(3);
+			const processes = yield* Processes.make;
+			const owned = yield* processes.captureLive(98765);
+			expect(owned.identity.processGroupId).toBe(98765);
+			yield* processes.stopSampler;
+		}),
+	);
+	it.live('still rejects a live process that never leads its group', () =>
+		Effect.gen(function* () {
+			fakeForkingChild(Number.POSITIVE_INFINITY);
+			let now = 0;
+			vi.spyOn(Date, 'now').mockImplementation(() => (now += 1_000));
+			const processes = yield* Processes.make;
+			const error = yield* processes.captureLive(98765).pipe(Effect.flip);
+			expect(error.message).toBe('Process 98765 is not its own group leader');
+			expect(error.reason).toBeUndefined();
+			yield* processes.stopSampler;
+		}),
+	);
+	it.live('marks a process gone before capture as exited', () =>
+		Effect.gen(function* () {
+			fakeGroup().state.leaderAlive = false;
+			const processes = yield* Processes.make;
+			const error = yield* processes.captureLive(98765).pipe(Effect.flip);
+			expect(error.reason).toBe('exited');
+		}),
+	);
 	it.live(
 		'signals a captured leader even when the tree sampler missed it',
 		() =>
