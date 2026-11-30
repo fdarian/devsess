@@ -178,6 +178,28 @@ const clientEnvironment = () =>
 		}),
 	);
 
+/** A run is identified by its project and project root, so every directory of a project joins the same run. `canonicalCwd` carries the root; `invocationCwd` stays the directory the command was run from. */
+export const startRunParams = (
+	resolved: Pick<
+		Effect.Success<ReturnType<typeof resolveStart>>,
+		'invocation' | 'project' | 'services'
+	>,
+	runId: string,
+	environment: Readonly<Record<string, string>>,
+): Extract<DaemonRequest, { readonly method: 'startRun' }>['params'] => ({
+	runId,
+	projectName: resolved.project.projectName,
+	canonicalCwd: resolved.project.projectRoot,
+	invocationCwd: resolved.invocation.invocationCwd,
+	configSnapshot: {
+		projectName: resolved.project.projectName,
+		projectRoot: resolved.project.projectRoot,
+		project: resolved.project.project,
+	},
+	environment,
+	services: resolved.services,
+});
+
 const recentRuns = Effect.gen(function* () {
 	const location = yield* resolveDaemonLocation;
 	yield* ensureDaemon(location);
@@ -200,19 +222,7 @@ export const start = (options: CommandOptions, interactive: boolean) =>
 			version: 1,
 			requestId: requestId(),
 			method: 'startRun',
-			params: {
-				runId: requestId(),
-				projectName,
-				canonicalCwd: resolved.invocation.canonicalCwd,
-				invocationCwd: resolved.invocation.invocationCwd,
-				configSnapshot: {
-					projectName,
-					projectRoot: resolved.project.projectRoot,
-					project: resolved.project.project,
-				},
-				environment: clientEnvironment(),
-				services: resolved.services,
-			},
+			params: startRunParams(resolved, requestId(), clientEnvironment()),
 		};
 		const run = yield* callDaemon(location.socketPath, request).pipe(
 			Effect.mapError(

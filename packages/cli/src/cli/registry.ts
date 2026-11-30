@@ -68,6 +68,7 @@ export const refreshService = (
 export const RunRecordSchema = Schema.Struct({
 	runId: Identifier,
 	projectName: Identifier,
+	/** The canonical project root the run belongs to; with `projectName` it is the run's identity. Not the directory `start` ran in, that is `invocationCwd`. */
 	canonicalCwd: Schema.NonEmptyString,
 	invocationCwd: Schema.NonEmptyString,
 	configSnapshot: Schema.Json,
