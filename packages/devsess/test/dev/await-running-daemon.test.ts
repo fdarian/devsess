@@ -16,6 +16,36 @@ import {
 import { runTest } from '../support/run-test';
 import { makeTempDir } from '../support/temp-dir';
 
+// What a daemon from before `awaitService` replies to it: the schema error from
+// failing to decode the request, which lists the methods that daemon accepts.
+const OLD_DAEMON_METHODS = [
+	'reportService',
+	'retractService',
+	'startRun',
+	'listRuns',
+	'getRun',
+	'publish',
+	'unpublish',
+	'info',
+	'shutdown',
+	'stopRun',
+	'stopServices',
+	'restartServices',
+	'tail',
+	'attach',
+	'input',
+	'resize',
+	'detach',
+];
+
+const schemaErrorListing = (methods: ReadonlyArray<string>) =>
+	`Expected ${methods
+		.map(
+			(method) =>
+				`{ readonly "version": 1, readonly "method": "${method}", ... }`,
+		)
+		.join(' | ')}`;
+
 describe('awaitRunning under a daemon', () => {
 	afterEach(() => {
 		vi.unstubAllEnvs();
@@ -86,6 +116,63 @@ describe('awaitRunning under a daemon', () => {
 							'./provider',
 						).pipe(Effect.provide(makeTestDevSessionsLayer(root)));
 						expect(value).toEqual({ url: 'http://localhost:5000' });
+					}),
+				),
+			),
+	);
+
+	it.live(
+		'falls back to the file signal when the daemon predates awaitService',
+		() =>
+			runTest(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const root = yield* makeTempDir;
+						const socketPath = join(root, 'daemon.sock');
+						daemonEnvironment(socketPath);
+						yield* serve(socketPath, (request, socket) =>
+							respond(socket, request, {
+								ok: false,
+								error: schemaErrorListing(OLD_DAEMON_METHODS),
+							}),
+						);
+						const provider = join(root, 'provider');
+						mkdirSync(join(provider, '.data'), { recursive: true });
+						writeFileSync(
+							runningSignalPath(provider),
+							JSON.stringify({ url: 'http://localhost:6000' }),
+						);
+						const value = yield* awaitRunning<{ url: string }>(
+							'./provider',
+						).pipe(Effect.provide(makeTestDevSessionsLayer(root)));
+						expect(value).toEqual({ url: 'http://localhost:6000' });
+					}),
+				),
+			),
+	);
+
+	it.live(
+		'does not fall back when a daemon that knows awaitService rejects the request',
+		() =>
+			runTest(
+				Effect.scoped(
+					Effect.gen(function* () {
+						const root = yield* makeTempDir;
+						const socketPath = join(root, 'daemon.sock');
+						daemonEnvironment(socketPath);
+						const error = schemaErrorListing([
+							...OLD_DAEMON_METHODS,
+							'awaitService',
+						]);
+						yield* serve(socketPath, (request, socket) =>
+							respond(socket, request, { ok: false, error }),
+						);
+						const failure = yield* awaitRunning('./provider').pipe(
+							Effect.provide(makeTestDevSessionsLayer(root)),
+							Effect.flip,
+						);
+						expect(failure).toBeInstanceOf(AwaitRunningError);
+						expect(failure.message).toBe(error);
 					}),
 				),
 			),
