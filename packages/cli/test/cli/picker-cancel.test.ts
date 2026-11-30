@@ -77,16 +77,16 @@ describe('picker cancellation', () => {
 						run: Effect.exit(
 							chooseRun(
 								[run('first-run'), run('second-run')],
-								{},
+								{ names: [] },
 								'tail',
 								true,
 							),
 						),
 						service: Effect.exit(
-							chooseServices(run('first-run'), {}, 'tail', true),
+							chooseServices(run('first-run'), { names: [] }, 'tail', true),
 						),
 						attach: Effect.exit(
-							chooseServices(run('first-run'), {}, 'attach', true),
+							chooseServices(run('first-run'), { names: [] }, 'attach', true),
 						),
 						preset: Effect.exit(
 							choosePreset(
@@ -124,24 +124,28 @@ describe('picker cancellation', () => {
 				const remote = run('0079e20e-0000-0000-0000-000000000000');
 				const selected = yield* chooseRun(
 					[remote],
-					{ project: 'project' },
+					{ names: [], project: 'project' },
 					'tail',
 					true,
 					[],
 				);
 				for (const command of ['tail', 'attach'] as const) {
 					const exit = yield* Effect.exit(
-						chooseServices(selected, {}, command, true),
+						chooseServices(selected, { names: [] }, command, true),
 					);
 					expectInterrupted(exit);
 					expect(displayed.join('')).toContain(
 						`Choose a service to ${command} in project [0079e20e]`,
 					);
 				}
-				const local = yield* chooseRun([remote], {}, 'tail', true, [remote]);
+				const local = yield* chooseRun([remote], { names: [] }, 'tail', true, [
+					remote,
+				]);
 				const before = displayed.length;
 				expectInterrupted(
-					yield* Effect.exit(chooseServices(local, {}, 'tail', true)),
+					yield* Effect.exit(
+						chooseServices(local, { names: [] }, 'tail', true),
+					),
 				);
 				expect(displayed.slice(before).join('')).toContain(
 					'Choose a service to tail',

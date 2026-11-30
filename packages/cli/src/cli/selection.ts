@@ -138,8 +138,8 @@ export const expandNames = (
 };
 
 /** Drops the optional `project/` qualifier from each selector. */
-export const bareNames = (names: ReadonlyArray<string> | undefined) =>
-	(names ?? []).map((name) => name.slice(name.lastIndexOf('/') + 1));
+export const bareNames = (names: ReadonlyArray<string>) =>
+	names.map((name) => name.slice(name.lastIndexOf('/') + 1));
 
 /**
  * The services of `run` that `names` stand for, or `undefined` if any name is unknown

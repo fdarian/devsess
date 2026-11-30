@@ -124,7 +124,9 @@ describe('tail command', () => {
 				Effect.succeed({ frames }) as never,
 			);
 			return yield* Effect.exit(
-				tail({ lines: 10, follow: false }).pipe(Effect.timeout('1 second')),
+				tail({ names: [], lines: 10, follow: false }).pipe(
+					Effect.timeout('1 second'),
+				),
 			);
 		});
 
@@ -323,7 +325,7 @@ describe('tail command', () => {
 						.spyOn(process.stdout, 'write')
 						.mockImplementation(() => true);
 					const result = yield* Effect.exit(
-						tail({ allServices: true, lines: 10, follow: true }),
+						tail({ names: [], allServices: true, lines: 10, follow: true }),
 					);
 					expect(result._tag).toBe('Failure');
 					if (result._tag === 'Failure')

@@ -70,7 +70,7 @@ describe('stop command', () => {
 					},
 				);
 				vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-				yield* stop({});
+				yield* stop({ names: [] });
 				expect(timeout).toBe(STOP_REQUEST_TIMEOUT_MS);
 				expect(vi.mocked(callDaemon).mock.calls.at(-1)?.[1].method).toBe(
 					'stopRun',

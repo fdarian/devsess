@@ -38,7 +38,7 @@ export class CommandError extends Schema.TaggedError<CommandError>()(
 export type CommandOptions = {
 	configPath?: string;
 	project?: string;
-	names?: ReadonlyArray<string>;
+	names: ReadonlyArray<string>;
 	runId?: string;
 	allServices?: boolean;
 	force?: boolean;
@@ -254,7 +254,7 @@ export const parseSelectors = (
 	Effect.gen(function* () {
 		const names: Array<string> = [];
 		const qualifiers = new Set<string>();
-		for (const selector of options.names ?? []) {
+		for (const selector of options.names) {
 			const parts = selector.split('/');
 			const name = parts.at(-1);
 			const qualifier = parts.at(0);
@@ -312,7 +312,7 @@ const chooseRunFor = (
 	const active = runs.filter(isRunActive);
 	const projectName = selectors.project;
 	const names = selectors.names;
-	const requested = (options.names ?? []).join(' ');
+	const requested = options.names.join(' ');
 	const knownRuns = [...active, ...finished.filter((run) => !isRunActive(run))];
 	const selected = (run: RunRecord): ChosenRun => ({
 		...run,

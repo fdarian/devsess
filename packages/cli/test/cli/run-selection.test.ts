@@ -273,7 +273,7 @@ describe('running session selection', () => {
 					expect(recent.runId).toBe('newer');
 					const specified = yield* chooseRun(
 						[],
-						{ project: 'oagent', runId: 'older' },
+						{ names: [], project: 'oagent', runId: 'older' },
 						'tail',
 						false,
 						[],
@@ -282,7 +282,7 @@ describe('running session selection', () => {
 					expect(specified.runId).toBe('older');
 					const local = yield* chooseRun(
 						[],
-						{},
+						{ names: [] },
 						'tail',
 						false,
 						[older],
@@ -331,7 +331,7 @@ describe('running session selection', () => {
 								run('second-2'),
 								run('old-3', 'oagent', 'exited'),
 							],
-							{},
+							{ names: [] },
 							'tail',
 							false,
 						),
@@ -365,7 +365,7 @@ describe('running session selection', () => {
 				const result = yield* Effect.exit(
 					chooseRun(
 						[run('same-id-111'), run('same-id-222')],
-						{},
+						{ names: [] },
 						'stop',
 						false,
 					),
@@ -426,7 +426,7 @@ describe('running session selection', () => {
 				};
 				for (const options of [
 					{ names: ['oagent/engine'] },
-					{ project: 'oagent' },
+					{ names: [], project: 'oagent' },
 				]) {
 					const result = yield* Effect.exit(
 						chooseRun([local, remote], options, 'stop', false, [local]),
@@ -439,9 +439,13 @@ describe('running session selection', () => {
 						expect(message).toContain('--run second-r');
 					} else expect.fail('Expected ambiguous selector');
 				}
-				const bare = yield* chooseRun([local, remote], {}, 'stop', false, [
-					local,
-				]);
+				const bare = yield* chooseRun(
+					[local, remote],
+					{ names: [] },
+					'stop',
+					false,
+					[local],
+				);
 				expect(bare.runId).toBe(local.runId);
 			}),
 		),
@@ -493,9 +497,13 @@ describe('running session selection', () => {
 					);
 					for (const command of ['tail', 'attach', 'stop']) {
 						const result = yield* Effect.exit(
-							chooseRun([elsewhere, another], {}, command, true, []).pipe(
-								Effect.timeout('1 second'),
-							),
+							chooseRun(
+								[elsewhere, another],
+								{ names: [] },
+								command,
+								true,
+								[],
+							).pipe(Effect.timeout('1 second')),
 						);
 						expect(Exit.isFailure(result)).toBe(true);
 						if (Exit.isFailure(result)) {
@@ -510,7 +518,7 @@ describe('running session selection', () => {
 						}
 						for (const options of [
 							{ names: ['mockingbird/engine'] },
-							{ project: 'mockingbird' },
+							{ names: [], project: 'mockingbird' },
 							{ names: ['0079e20e'] },
 						]) {
 							const selected = yield* chooseRun(
@@ -535,7 +543,7 @@ describe('running session selection', () => {
 				const local = run('local', 'here', 'failed');
 				const selected = yield* chooseRun(
 					[],
-					{},
+					{ names: [] },
 					'tail',
 					false,
 					[local],
@@ -543,7 +551,7 @@ describe('running session selection', () => {
 				);
 				expect(selected.runId).toBe('local');
 				const result = yield* Effect.exit(
-					chooseRun([], {}, 'tail', false, [], [remote]),
+					chooseRun([], { names: [] }, 'tail', false, [], [remote]),
 				);
 				expect(Exit.isFailure(result)).toBe(true);
 				if (Exit.isFailure(result))
@@ -562,7 +570,7 @@ describe('running session selection', () => {
 					const local = run('local-run', 'here');
 					const selected = yield* chooseRun(
 						[run('elsewhere', 'there'), local],
-						{},
+						{ names: [] },
 						'tail',
 						false,
 						[local],
@@ -627,7 +635,7 @@ describe('running session selection', () => {
 						],
 					};
 					const result = yield* Effect.exit(
-						chooseServices(multi, {}, 'attach', false),
+						chooseServices(multi, { names: [] }, 'attach', false),
 					);
 					if (Exit.isFailure(result)) {
 						const message = String(Cause.squash(result.cause));
@@ -637,7 +645,7 @@ describe('running session selection', () => {
 					const qualified = yield* Effect.exit(
 						chooseServices(
 							{ ...multi, runId: 'c585f251-0000-0000-0000-000000000000' },
-							{ runId: 'c585f251' },
+							{ names: [], runId: 'c585f251' },
 							'tail',
 							false,
 						),
@@ -648,7 +656,7 @@ describe('running session selection', () => {
 						);
 					else expect.fail('Expected a service selection error');
 					const tail = yield* Effect.exit(
-						chooseServices(multi, {}, 'tail', false),
+						chooseServices(multi, { names: [] }, 'tail', false),
 					);
 					if (Exit.isFailure(tail))
 						expect(String(Cause.squash(tail.cause))).toContain(
@@ -657,7 +665,7 @@ describe('running session selection', () => {
 					else expect.fail('Expected a tail selection error');
 					const selected = yield* chooseServices(
 						run('only'),
-						{},
+						{ names: [] },
 						'attach',
 						true,
 					).pipe(Effect.timeout('1 second'));
