@@ -5,7 +5,7 @@
 	"description": "Monorepo for devsess: scaffold dev scripts with reusable dev sessions and a PGlite + Drizzle adapter.",
 	"license": "Apache-2.0",
 	"type": "module",
-	"packageManager": "pnpm@12.16.1",
+	"packageManager": "pnpm@12.23.0",
 	"scripts": {
 		"build": "pnpm --filter devsess --filter @devsess/cli build",
 		"build:exe": "pnpm --filter @devsess/cli build:exe",
