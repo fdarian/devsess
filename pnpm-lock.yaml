@@ -267,15 +267,6 @@ importers:
 
   packages/devsess:
     dependencies:
-      '@effect/platform-node':
-        specifier: 4.0.0
-        version: 4.0.0(effect@4.0.0)(redis@6.3.0)
-      '@effect/platform-node-shared':
-        specifier: 4.0.0
-        version: 4.0.0(effect@4.0.0)
-      effect:
-        specifier: 4.0.0
-        version: 4.0.0
       get-port:
         specifier: ^7.2.0
         version: 7.2.0
@@ -289,6 +280,9 @@ importers:
       '@devsess/config':
         specifier: workspace:*
         version: link:../config
+      '@effect/platform-node':
+        specifier: 4.0.0
+        version: 4.0.0(effect@4.0.0)(redis@6.3.0)
       '@effect/vitest':
         specifier: ^4.0.0
         version: 4.0.0(effect@4.0.0)(vitest@5.0.3(@types/node@22.19.21)(vite@8.0.16(@types/node@22.19.21)(esbuild@0.27.7)(jiti@2.7.0)(terser@5.48.0)(tsx@4.22.4)(yaml@2.9.0)))
@@ -304,6 +298,9 @@ importers:
       drizzle-orm:
         specifier: 1.0.0-rc.5-5935859
         version: 1.0.0-rc.5-5935859(@electric-sql/pglite@0.5.3)(effect@4.0.0)(zod@4.4.3)
+      effect:
+        specifier: 4.0.0
+        version: 4.0.0
       tsrs:
         specifier: ^0.18.0-ts7.1.0-dev.20260929
         version: 0.18.0-ts7.1.0-dev.20260929

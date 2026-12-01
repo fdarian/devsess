@@ -4,14 +4,14 @@ title: Getting Started
 
 ## Install
 
-devsess needs `effect`, plus whichever platform you run scripts on — it doesn't declare a peer on either, so install the one you use directly:
+devsess declares `effect` and `@effect/platform-node` as peer dependencies, so install both yourself with matching versions (the `@effect/platform-node` major.minor should match your `effect`). On Bun, install `@effect/platform-bun` as well:
 
 ```bash
 bun add devsess effect @effect/platform-node
 ```
 
 ```bash
-bun add devsess effect @effect/platform-bun
+bun add devsess effect @effect/platform-node @effect/platform-bun
 ```
 
 ## Write the script
