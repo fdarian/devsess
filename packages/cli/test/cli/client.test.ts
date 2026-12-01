@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it } from '@effect/vitest';
 import { Cause, Effect, Exit } from 'effect';
+import devsessPackageJson from '../../package.json' with { type: 'json' };
 import { callDaemon, DaemonClientError } from '../../src/cli/client';
 import { runTest } from '../support/run-test';
 import { makeTempDir } from '../support/temp-dir';
@@ -86,5 +87,98 @@ describe('daemon client connect failures', () => {
 					}),
 				),
 			),
+	);
+});
+
+const startRequest = () =>
+	({
+		version: 1,
+		requestId: crypto.randomUUID(),
+		method: 'listRuns',
+		params: {},
+	}) as const;
+
+const REJECTION = 'Missing key at params.presetName';
+
+const serveDaemon = (socketPath: string, daemonVersion: string | undefined) =>
+	Effect.gen(function* () {
+		const server = createServer((socket) => {
+			socket.once('data', (chunk) => {
+				const request = JSON.parse(chunk.toString()) as {
+					requestId: string;
+					method: string;
+				};
+				const reply =
+					request.method === 'info'
+						? daemonVersion === undefined
+							? { ok: false, error: 'Unknown method info' }
+							: { ok: true, result: { packageVersion: daemonVersion } }
+						: { ok: false, error: REJECTION };
+				socket.end(
+					`${JSON.stringify({ version: 1, requestId: request.requestId, ...reply })}\n`,
+				);
+			});
+		});
+		yield* Effect.promise(
+			() => new Promise<void>((resolve) => server.listen(socketPath, resolve)),
+		);
+		yield* Effect.addFinalizer(() => Effect.sync(() => server.close()));
+	});
+
+describe('daemon client stale daemon hint', () => {
+	it.live('a rejected request to an older daemon says to restart it', () =>
+		runTest(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* makeTempDir;
+					const socketPath = join(directory, 'old.sock');
+					yield* serveDaemon(socketPath, '0.0.1');
+					const error = yield* failureOf(
+						callDaemon(socketPath, startRequest()),
+					);
+					expect(error).toBeInstanceOf(DaemonClientError);
+					const clientError = error as DaemonClientError;
+					expect(clientError.message).toBe(
+						`The running daemon is v0.0.1 but this CLI is v${devsessPackageJson.version}. Run \`devsess daemon restart\`.`,
+					);
+					expect(clientError.responseError).toBe(clientError.message);
+					expect((clientError.cause as DaemonClientError).responseError).toBe(
+						REJECTION,
+					);
+				}),
+			),
+		),
+	);
+
+	it.live('a rejected request keeps its error when the versions match', () =>
+		runTest(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* makeTempDir;
+					const socketPath = join(directory, 'same.sock');
+					yield* serveDaemon(socketPath, devsessPackageJson.version);
+					const error = yield* failureOf(
+						callDaemon(socketPath, startRequest()),
+					);
+					expect((error as DaemonClientError).responseError).toBe(REJECTION);
+				}),
+			),
+		),
+	);
+
+	it.live('a rejected request keeps its error when info is unavailable', () =>
+		runTest(
+			Effect.scoped(
+				Effect.gen(function* () {
+					const directory = yield* makeTempDir;
+					const socketPath = join(directory, 'noinfo.sock');
+					yield* serveDaemon(socketPath, undefined);
+					const error = yield* failureOf(
+						callDaemon(socketPath, startRequest()),
+					);
+					expect((error as DaemonClientError).responseError).toBe(REJECTION);
+				}),
+			),
+		),
 	);
 });

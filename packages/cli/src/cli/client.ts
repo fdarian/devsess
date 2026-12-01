@@ -1,6 +1,7 @@
 import { createConnection } from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { Effect, Schema } from 'effect';
+import devsessPackageJson from '../../package.json' with { type: 'json' };
 import {
 	type DaemonRequest,
 	DaemonResponse,
@@ -70,10 +71,10 @@ const decodeResponse = Schema.decodeUnknownEffect(
 	Schema.fromJsonString(DaemonResponse),
 );
 
-export const callDaemon = (
+const exchange = (
 	socketPath: string,
 	request: DaemonRequest,
-	timeoutMs = DEFAULT_DAEMON_REQUEST_TIMEOUT_MS,
+	timeoutMs: number,
 ) =>
 	Effect.tryPromise({
 		try: () =>
@@ -175,4 +176,68 @@ export const callDaemon = (
 			}
 			return Effect.succeed(response.result);
 		}),
+	);
+
+const decodeDaemonVersion = Schema.decodeUnknownEffect(
+	Schema.Struct({ packageVersion: Schema.NonEmptyString }),
+);
+
+/**
+ * A daemon from another release can reject a request whose shape changed, or
+ * answer one this CLI cannot decode, and the daemon sends no error code for
+ * either. When that happens and the daemon's release differs from this CLI's,
+ * the mismatch is the useful thing to report, not the schema error.
+ */
+const withStaleDaemonHint = (
+	socketPath: string,
+	request: DaemonRequest,
+	error: DaemonClientError,
+) => {
+	if (
+		request.method === 'info' ||
+		(error.kind !== 'rejected' && error.kind !== 'invalid-response')
+	)
+		return error;
+	return exchange(
+		socketPath,
+		{
+			version: PROTOCOL_VERSION,
+			requestId: crypto.randomUUID(),
+			method: 'info',
+			params: {},
+		},
+		DEFAULT_DAEMON_REQUEST_TIMEOUT_MS,
+	).pipe(
+		Effect.flatMap(decodeDaemonVersion),
+		Effect.map((info) => info.packageVersion),
+		Effect.catch(() => Effect.succeed(undefined)),
+		Effect.flatMap((daemonVersion) => {
+			if (
+				daemonVersion === undefined ||
+				daemonVersion === devsessPackageJson.version
+			)
+				return Effect.fail(error);
+			const message = `The running daemon is v${daemonVersion} but this CLI is v${devsessPackageJson.version}. Run \`devsess daemon restart\`.`;
+			return Effect.fail(
+				new DaemonClientError({
+					message,
+					cause: error,
+					kind: error.kind,
+					responseError:
+						error.responseError === undefined ? undefined : message,
+				}),
+			);
+		}),
+	);
+};
+
+export const callDaemon = (
+	socketPath: string,
+	request: DaemonRequest,
+	timeoutMs = DEFAULT_DAEMON_REQUEST_TIMEOUT_MS,
+) =>
+	exchange(socketPath, request, timeoutMs).pipe(
+		Effect.catchTag('DaemonClientError', (error) =>
+			withStaleDaemonHint(socketPath, request, error),
+		),
 	);
