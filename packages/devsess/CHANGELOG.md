@@ -1,5 +1,11 @@
 # devsess
 
+## 0.9.0
+
+### Minor Changes
+
+- 2edca8e: `@effect/platform-node` is now a peer dependency and `effect`/`@effect/platform-node-shared` are no longer pinned to 4.0.0 — install `@effect/platform-node` at the same version as your `effect`.
+
 ## 0.8.0
 
 ### Minor Changes
