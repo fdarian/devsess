@@ -7,7 +7,7 @@ Scaffold dev scripts with reusable **dev sessions** and a per-session **PGlite +
 - **Dev sessions** — each run reuses (or creates) a named, slug-based working directory under `.data/sessions`. Sticky dev-server ports, managed subprocesses that die with your script, and cross-service "running" signal files come built in.
 - **A PGlite adapter** (`devsess/pglite`) — prepare a local Postgres-compatible database from your Drizzle migrations, scoped to the current dev session. Perfect for a `--lite` offline dev mode.
 
-It runs on **Node or Bun** — devsess depends on neither directly, you supply whichever platform package's layer you use (`NodeServices.layer`/`BunServices.layer`, or the equivalent `platform` object for `devsess/async`). The examples below use the [Effect](https://effect.website) API (`devsess`); if you'd rather not deal with Effect directly, `devsess/async` exposes the same dev-session scaffolding as a plain, Promise-based API — see [API](#api).
+It runs on **Node or Bun** — devsess requires `effect` and `@effect/platform-node` as peers (keep them on matching versions), and you supply whichever platform package's layer you use (`NodeServices.layer`/`BunServices.layer`, or the equivalent `platform` object for `devsess/async`). The examples below use the [Effect](https://effect.website) API (`devsess`); if you'd rather not deal with Effect directly, `devsess/async` exposes the same dev-session scaffolding as a plain, Promise-based API — see [API](#api).
 
 The `devsess` CLI for detached, per-worktree service groups is a separate binary, installed with `brew install fdarian/tap/devsess`. See the [CLI reference](https://github.com/fdarian/devsess/blob/main/packages/cli/docs/cli/index.md) for configuration, project matching, `start`/`list`/`stop`/`tail`/`attach`, and recovery behavior.
 
@@ -15,7 +15,7 @@ The `devsess` CLI for detached, per-worktree service groups is a separate binary
 
 ```bash
 bun add devsess effect @effect/platform-node
-# or, on Bun: bun add devsess effect @effect/platform-bun
+# or, on Bun: bun add devsess effect @effect/platform-node @effect/platform-bun
 ```
 
 For the PGlite adapter (`devsess/pglite`), also add:

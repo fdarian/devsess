@@ -4,14 +4,14 @@ title: devsess
 
 The Effect-based core: `DevSessions` and `CurrentSession` (services + layers), and free functions for sticky ports, managed subprocesses, and cross-package running signals. See [Writing a dev CLI](/writing-a-dev-cli) for how these fit around a stock `Command.make(...)`, and [Running your dev server](/recipes/dev-server) for subprocess lifetime.
 
-Peer: `effect` (`^4.0.0`). No platform package is a peer — `devsess` depends on neither; provide something satisfying `FileSystem | Path` yourself (both `@effect/platform-node`'s `NodeServices.layer` and `@effect/platform-bun`'s `BunServices.layer` do, since each is a superset).
+Peers: `effect` and `@effect/platform-node` (`^4.0.0`; keep `@effect/platform-node` on the same version as `effect`). Provide something satisfying `FileSystem | Path` yourself (both `@effect/platform-node`'s `NodeServices.layer` and `@effect/platform-bun`'s `BunServices.layer` do, since each is a superset).
 
 ```bash
 bun add devsess effect @effect/platform-node
 ```
 
 ```bash
-bun add devsess effect @effect/platform-bun
+bun add devsess effect @effect/platform-node @effect/platform-bun
 ```
 
 ## `DevSessions`
