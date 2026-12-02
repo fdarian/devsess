@@ -1,5 +1,11 @@
 # @devsess/cli
 
+## 0.2.1
+
+### Patch Changes
+
+- 2edca8e: A request that a running daemon of another release rejects or answers undecodably now says to run `devsess daemon restart` instead of showing a raw schema error.
+
 ## 0.2.0
 
 ### Minor Changes
