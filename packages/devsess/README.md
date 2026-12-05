@@ -98,7 +98,7 @@ From `devsess` (the Effect API):
 - `DevSessions` — session-store service. `.layer` auto-detects the project root; `.layerAt(rootDir)` overrides it
 - `CurrentSession` — resolved-session service for the current run. `.layer` resolves via `DevSessions`; `.layerOf(session)` pins one
 - `ProjectRootNotFoundError` — raised by `DevSessions.layer` when no ancestor of `process.cwd()` has a `package.json`
-- `getStickyPort(session)`, `runManagedSubprocess(cmd, args, opts?)`, `publishRunning(data)`, `awaitRunning(pkg)` — free functions; only `getStickyPort` takes a `DevSession`
+- `getStickyPort(session)`, `getStickyPortOf(pkg)`, `runManagedSubprocess(cmd, args, opts?)`, `publishRunning(data)`, `awaitRunning(pkg)` — free functions; only `getStickyPort` takes a `DevSession`. `getStickyPortOf` returns a sibling package's sticky port (allocating it if needed), to learn its URL before it runs
 - `SessionState.slot(schema)` — typed per-session JSON state
 
 Build your CLI with a stock `Command.make(...)` from `effect/cli` — devsess no longer wraps it.

@@ -3,8 +3,9 @@ import { FileSystem } from 'effect/FileSystem';
 import { Path } from 'effect/Path';
 import * as S from 'effect/Schema';
 import getPort from 'get-port';
-import type { DevSession } from '../dev-sessions';
+import { type DevSession, DevSessions } from '../dev-sessions';
 import { acquireFileLock } from '../lock';
+import { resolveSiblingDir } from './running-signal';
 import { SessionState, SessionStateError } from './session-state';
 
 const DEFAULT_NAME = 'default';
@@ -66,3 +67,18 @@ export const getStickyPort = (
 
 		return port;
 	}).pipe(Effect.scoped);
+
+/**
+ * The sticky port of another workspace package (`pkg`, resolved like `awaitRunning`).
+ * Allocates it if that package has none yet, so it works before that package starts —
+ * and when it does start, its own `getStickyPort` returns this same port.
+ */
+export const getStickyPortOf = (pkg: string, options?: { name?: string }) =>
+	Effect.gen(function* () {
+		const sessions = yield* DevSessions;
+		const targetDir = resolveSiblingDir(pkg, sessions.dir);
+		const targetSession = yield* DevSessions.use(
+			(targetSessions) => targetSessions.getLatestOrCreate,
+		).pipe(Effect.provide(DevSessions.layerAt(targetDir)));
+		return yield* getStickyPort(targetSession, options);
+	});

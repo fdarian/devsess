@@ -42,6 +42,10 @@ const apiPort = yield* getStickyPort(session, { name: 'api' })
 
 `sess.json` grows a slot per name — `{ ports: { default: 4321, api: 4322 } }` — instead of one top-level port. Resolving one name excludes the ports already remembered under the others, so allocating `api`'s port can't land on the one `default` is holding. Reach for a second name when you actually have a second server; most scripts never need more than `default`.
 
+## Another package's port
+
+`getStickyPortOf(pkg)` returns a sibling package's sticky port, allocating it if that package has none yet — so a dev script can learn a sibling's origin before the sibling runs. See [Wiring services together](/recipes/wiring-services#learn-a-siblings-port-before-it-runs).
+
 ## Discoverable
 
 Free and reusable only help the process that owns the port. What makes it worth building on: another service that depends on this one can find out which port it landed on, without you hardcoding it anywhere — see [Wiring services together](/recipes/wiring-services).
