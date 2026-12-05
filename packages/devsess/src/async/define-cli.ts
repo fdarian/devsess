@@ -7,17 +7,21 @@ import {
 	publishRunningAt,
 	resolveSiblingDir,
 } from '../dev/running-signal';
-import { getStickyPort } from '../dev/sticky-port';
+import { getStickyPort, getStickyPortOf } from '../dev/sticky-port';
 import { runManagedSubprocess } from '../dev/subprocess';
 import { DevSessions } from '../dev-sessions';
 import type { DevPlatform } from './platform';
 import { type CommandConfig, runDevCli } from './run-dev-cli';
 import { type DevSession, toAsyncSession } from './session';
 
-/** Promise-returning mirror of the Effect core's free functions (`getStickyPort`, `runManagedSubprocess`, `publishRunning`, `awaitRunning`), bundled into a single per-run context. */
+/** Promise-returning mirror of the Effect core's free functions (`getStickyPort`, `getStickyPortOf`, `runManagedSubprocess`, `publishRunning`, `awaitRunning`), bundled into a single per-run context. */
 type AsyncRunContext = {
 	session: () => Promise<DevSession>;
 	getStickyPort: (options?: { name?: string }) => Promise<number>;
+	getStickyPortOf: (
+		pkg: string,
+		options?: { name?: string },
+	) => Promise<number>;
 	runManagedSubprocess: (
 		...args: Parameters<typeof runManagedSubprocess>
 	) => Promise<Effect.Success<ReturnType<typeof runManagedSubprocess>>>;
@@ -64,6 +68,8 @@ export const defineDevCli = (config: {
 								getStickyPort(resolved, options),
 							),
 						),
+					getStickyPortOf: (pkg, options) =>
+						Effect.runPromiseWith(services)(getStickyPortOf(pkg, options)),
 					runManagedSubprocess: (...args) =>
 						Effect.runPromiseWith(services)(runManagedSubprocess(...args)),
 					publishRunning: (data) =>

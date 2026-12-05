@@ -22,6 +22,7 @@ describe('the root entrypoint (.)', () => {
 		expect(typeof pkg.CurrentSession.layerOf).toBe('function');
 		expect(typeof pkg.ProjectRootNotFoundError).toBe('function');
 		expect(typeof pkg.getStickyPort).toBe('function');
+		expect(typeof pkg.getStickyPortOf).toBe('function');
 		expect(typeof pkg.runManagedSubprocess).toBe('function');
 		expect(typeof pkg.publishRunning).toBe('function');
 		expect(typeof pkg.awaitRunning).toBe('function');
