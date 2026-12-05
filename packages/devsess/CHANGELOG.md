@@ -1,5 +1,11 @@
 # devsess
 
+## 0.10.0
+
+### Minor Changes
+
+- bbfdf9c: `getStickyPortOf(pkg)` returns another workspace package's sticky port, allocating it if needed, so a dev script can know a sibling's URL before it starts.
+
 ## 0.9.0
 
 ### Minor Changes
