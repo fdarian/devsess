@@ -39,12 +39,13 @@ Exported only from `devsess/async` — the Effect API's own layers only need `Fi
 
 ## `AsyncRunContext`
 
-The `ctx` object passed to `run`. Promise-returning mirror of the Effect core's free functions (`getStickyPort`, `runManagedSubprocess`, `publishRunning`, `awaitRunning` — see [`devsess`](/reference/devsess)), bundled into one object.
+The `ctx` object passed to `run`. Promise-returning mirror of the Effect core's free functions (`getStickyPort`, `getStickyPortOf`, `runManagedSubprocess`, `publishRunning`, `awaitRunning` — see [`devsess`](/reference/devsess)), bundled into one object.
 
 | Member | Type |
 |---|---|
 | `session()` | `() => Promise<DevSession>` |
 | `getStickyPort(options?)` | `(options?: { name?: string }) => Promise<number>` |
+| `getStickyPortOf(pkg, options?)` | `(pkg: string, options?: { name?: string }) => Promise<number>` |
 | `runManagedSubprocess(cmd, args, opts?)` | `(cmd: string, args: string[], opts?: { env?: Record<string, string> }) => Promise<ExitCode>` |
 | `publishRunning(data)` | `(data: unknown) => Promise<void>` |
 | `awaitRunning<T>(pkg)` | `(pkg: string) => Promise<T>` |

@@ -114,6 +114,21 @@ Stopping is not mirrored: `devsess stop web` leaves `db` running. See [Run your 
 
 Without the CLI, `awaitRunning` watches for the signal file instead of polling for it, and checks once immediately before it starts watching. So it doesn't matter which of the two scripts you start first: if `packages/db` already published by the time `apps/web` asks, `apps/web` sees it right away. If not, `apps/web` waits for the filesystem event instead. Either way it ends up with the same `{ port }` — ordering was never really the point, only a side effect of waiting for state that isn't there yet.
 
+## Learn a sibling's port before it runs
+
+`awaitRunning` waits for the other package to be up. When that package is itself waiting on you, that is a deadlock: say `services/auth` needs `apps/id-web`'s origin for `BETTER_AUTH_URL`, while `apps/id-web` waits on `services/auth`. A sticky port is just a number remembered in a package's session, so `getStickyPortOf` can read it without waiting for anything:
+
+```ts
+// services/auth/scripts/dev.ts
+const idWebPort = yield* getStickyPortOf('../../apps/id-web')
+
+yield* runManagedSubprocess('bunx', ['tsx', 'src/server.ts'], {
+	env: { BETTER_AUTH_URL: `http://localhost:${idWebPort}` },
+})
+```
+
+If `apps/id-web` has no port yet, `getStickyPortOf` allocates it; when `apps/id-web` starts, its own `getStickyPort(session)` returns that same port. It takes the same `pkg` spec as `awaitRunning` and an optional `{ name }`. In `devsess/async`, it is `ctx.getStickyPortOf(pkg, options?)`.
+
 ## Easy to get wrong
 
 - **It isn't session-scoped.** The signal file lives at `<root>/.data/running.json`, where `<root>` is whatever `DevSessions` resolved — `packages/db`'s repo root, not any session directory inside it. [Dev sessions](/writing-a-dev-cli#dev-sessions) and running signals are unrelated mechanisms that happen to both live under `.data/`.
