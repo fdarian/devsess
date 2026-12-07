@@ -117,7 +117,7 @@ struct RunRow: View {
                     restart: { restart(run.services[index]) }, openURL: openURL)
             }
             ForEach(run.reportedServices) { reported in
-                ReportedServiceRow(child: reported.child, state: reported.state)
+                ReportedServiceRow(reported: reported, stopping: stopping)
             }
             if let error {
                 Text(error)

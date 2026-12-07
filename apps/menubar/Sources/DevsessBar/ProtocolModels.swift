@@ -27,7 +27,24 @@ struct PublishedValue: Decodable, Sendable {
 struct ReportedService: Decodable, Sendable, Identifiable {
     let name: String
     let ports: [String: Int]?
+    let memoryBytes: Double?
     var id: String { name }
+
+    init(name: String, ports: [String: Int]?, memoryBytes: Double? = nil) {
+        self.name = name
+        self.ports = ports
+        self.memoryBytes = memoryBytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        ports = try values.decodeIfPresent([String: Int].self, forKey: .ports)
+        // Invalid optional telemetry must not hide an otherwise valid child.
+        memoryBytes = try? values.decodeIfPresent(Double.self, forKey: .memoryBytes)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, ports, memoryBytes }
 }
 
 struct RunReportedService: Sendable, Identifiable {
