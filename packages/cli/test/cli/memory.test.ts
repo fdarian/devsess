@@ -8,13 +8,14 @@ import {
 	decodeRunListResponse,
 	decodeRunResponse,
 } from '../../src/cli/commands/daemon';
-import { formatService } from '../../src/cli/commands/status';
+import { formatStatus } from '../../src/cli/commands/status';
 import {
 	makeMemorySampler,
 	ProcessError,
 	parseProcessTree,
 	serviceMemoryBytes,
 } from '../../src/cli/processes';
+import type { ServiceResponse } from '../../src/cli/protocol';
 import { Registry, type RunRecord } from '../../src/cli/registry';
 import { makeRequestDispatcher } from '../../src/cli/request-dispatch';
 import type { LiveService } from '../../src/cli/service-state';
@@ -327,12 +328,20 @@ describe('service memory', () => {
 	it('formats optional memory compactly and accepts old responses', () => {
 		const service = run.services[0];
 		if (service === undefined) throw new Error('Missing fixture service');
+		const rows = (candidate: ServiceResponse) =>
+			formatStatus([{ ...run, services: [candidate] }], true).join('\n');
+		expect(rows({ ...service, memoryBytes: 1.25 * 1024 ** 3 })).toContain(
+			'1.3 GB',
+		);
+		expect(rows({ ...service, memoryBytes: 512 * 1024 ** 2 })).toContain(
+			'512 MB',
+		);
+		expect(rows({ ...service, memoryBytes: 93.8 * 1024 ** 2 })).toContain(
+			'93.8 MB',
+		);
+		expect(rows(service)).not.toContain(' GB');
 		expect(
-			formatService({ ...service, memoryBytes: 1.25 * 1024 ** 3 }),
-		).toContain('running pid 100 1.3 GB');
-		expect(formatService(service)).not.toContain(' GB');
-		expect(
-			formatService({ ...service, state: 'exited', memoryBytes: 1024 ** 3 }),
+			rows({ ...service, state: 'exited', memoryBytes: 1024 ** 3 }),
 		).not.toContain(' GB');
 	});
 });
