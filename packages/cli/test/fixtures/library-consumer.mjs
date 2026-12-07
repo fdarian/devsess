@@ -2,8 +2,8 @@
 // and records what it received in `consumer-result.json` next to itself.
 import { writeFileSync } from 'node:fs';
 import { NodeServices } from '@effect/platform-node';
+import { awaitRunning, DevSessions } from 'devsess';
 import { Effect } from 'effect';
-import { awaitRunning, DevSessions } from '../../../devsess/dist/index.js';
 
 const program = Effect.gen(function* () {
 	const value = yield* awaitRunning('../provider');
