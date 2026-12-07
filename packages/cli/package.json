@@ -49,6 +49,7 @@
 		"@devsess/config": "workspace:*",
 		"@effect/vitest": "^4.0.0",
 		"@types/node": "^22.0.0",
+		"devsess": "workspace:*",
 		"tsdown": "^0.23.1",
 		"tsrs": "^0.18.0-ts7.1.0-dev.20260929",
 		"tsup": "^8.5.1",

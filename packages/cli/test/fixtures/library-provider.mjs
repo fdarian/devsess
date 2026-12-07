@@ -1,7 +1,7 @@
 // Spawned by the daemon in tests: a dev script built on the real `devsess` workspace build.
 import { NodeServices } from '@effect/platform-node';
+import { DevSessions, publishRunning } from 'devsess';
 import { Effect } from 'effect';
-import { DevSessions, publishRunning } from '../../../devsess/dist/index.js';
 
 const program = Effect.gen(function* () {
 	yield* publishRunning({ url: 'http://provider.test:4000' });
