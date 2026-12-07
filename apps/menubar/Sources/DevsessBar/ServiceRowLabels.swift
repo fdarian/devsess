@@ -23,4 +23,9 @@ enum ServiceRowLabels {
               service.state != .stopping, let bytes = service.memoryBytes else { return nil }
         return memory(bytes: bytes)
     }
+
+    static func memory(for child: RunReportedService, stopping: Bool) -> String? {
+        guard !stopping, child.state == .running, let bytes = child.child.memoryBytes else { return nil }
+        return memory(bytes: bytes)
+    }
 }

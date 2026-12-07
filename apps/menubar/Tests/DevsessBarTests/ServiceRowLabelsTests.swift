@@ -59,6 +59,31 @@ struct ServiceRowLabelsTests {
         #expect(ServiceRowLabels.memory(for: absent, stopping: false) == nil)
     }
 
+    @Test func decodesOptionalChildMemoryWithoutLosingTheChild() throws {
+        func decode(_ field: String) throws -> ReportedService {
+            try JSONDecoder().decode(ReportedService.self, from: Data("""
+            {"name":"postgres","ports":{"postgres":5432}\(field)}
+            """.utf8))
+        }
+        #expect(try decode(",\"memoryBytes\":157286400,\"pid\":4242").memoryBytes == 157286400)
+        #expect(try decode("").memoryBytes == nil)
+        let invalid = try decode(",\"memoryBytes\":\"invalid\"")
+        #expect(invalid.memoryBytes == nil)
+        #expect(invalid.name == "postgres")
+        #expect(invalid.ports == ["postgres": 5432])
+    }
+
+    @Test func childMemoryShowsOnlyForRunningChildrenThatAreNotStopping() {
+        let measured = ReportedService(name: "postgres", ports: ["postgres": 5432], memoryBytes: 150 * 1_048_576)
+        let unmeasured = ReportedService(name: "vite", ports: nil)
+        #expect(ServiceRowLabels.memory(for: RunReportedService(child: measured, state: .running), stopping: false) == "150 MB")
+        #expect(ServiceRowLabels.memory(for: RunReportedService(child: measured, state: .running), stopping: true) == nil)
+        for state in [ServiceState.starting, .stopping, .exited, .failed, .orphaned, .unknown] {
+            #expect(ServiceRowLabels.memory(for: RunReportedService(child: measured, state: state), stopping: false) == nil)
+        }
+        #expect(ServiceRowLabels.memory(for: RunReportedService(child: unmeasured, state: .running), stopping: false) == nil)
+    }
+
     @Test func headerStopGeometryAndPluralization() {
         #expect(RunHeaderGeometry.stopTitle(serviceCount: 1) == "Stop 1 server")
         #expect(RunHeaderGeometry.stopTitle(serviceCount: 2) == "Stop 2 servers")

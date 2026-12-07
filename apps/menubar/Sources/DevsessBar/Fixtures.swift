@@ -6,13 +6,13 @@ enum Fixtures {
         let json = """
         [
           {"runId":"a","projectName":"nisi","canonicalCwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","services":[
-            {"name":"desktop","command":"bun run scripts/dev.ts","cwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","children":[{"name":"vite","ports":{"http":50016}},{"name":"postgres","ports":{"postgres":5432}}],"memoryBytes":1288490188,"published":{"value":{"url":"http://localhost:50016/"}}}
+            {"name":"desktop","command":"bun run scripts/dev.ts","cwd":"\(home)/.claude/worktrees/nisi/desktop","state":"running","children":[{"name":"vite","ports":{"http":50016}},{"name":"postgres","ports":{"postgres":5432},"memoryBytes":157286400}],"memoryBytes":1288490188,"published":{"value":{"url":"http://localhost:50016/"}}}
           ]},
           {"runId":"b","projectName":"devsess","canonicalCwd":"\(home)/.claude/worktrees/devsess/docs-site","state":"starting","services":[
             {"name":"docs","command":"bun run docs --host 127.0.0.1","cwd":"\(home)/.claude/worktrees/devsess/docs-site","state":"starting","memoryBytes":90177536}
           ]},
           {"runId":"c","projectName":"atlas","canonicalCwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","services":[
-            {"name":"api","command":"bun run src/server.ts --watch","cwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","children":[{"name":"hatchet","ports":{"http":63294,"grpc":63295}},{"name":"postgres","ports":{"postgres":5432}}],"memoryBytes":356515840,"published":{"value":{"url":"http://localhost:3000/"}}},
+            {"name":"api","command":"bun run src/server.ts --watch","cwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"running","children":[{"name":"hatchet","ports":{"http":63294,"grpc":63295},"memoryBytes":209715200},{"name":"postgres","ports":{"postgres":5432}}],"memoryBytes":356515840,"published":{"value":{"url":"http://localhost:3000/"}}},
             {"name":"worker","command":"bun run src/worker.ts --queue background","cwd":"\(home)/.claude/worktrees/atlas/feat-auth","state":"failed","children":[{"name":"hatchet","ports":{"grpc":63295,"http":63294}}],"exitCode":1,"memoryBytes":90177536}
           ]},
           {"runId":"d","projectName":"old-site","canonicalCwd":"\(home)/code/old-site","state":"exited","services":[{"name":"web","command":"bun dev","cwd":"\(home)/code/old-site","state":"exited","exitCode":0}]},

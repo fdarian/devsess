@@ -27,7 +27,24 @@ struct PublishedValue: Decodable, Sendable {
 struct ReportedService: Decodable, Sendable, Identifiable {
     let name: String
     let ports: [String: Int]?
+    let memoryBytes: Double?
     var id: String { name }
+
+    init(name: String, ports: [String: Int]?, memoryBytes: Double? = nil) {
+        self.name = name
+        self.ports = ports
+        self.memoryBytes = memoryBytes
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        name = try values.decode(String.self, forKey: .name)
+        ports = try values.decodeIfPresent([String: Int].self, forKey: .ports)
+        // Invalid optional telemetry must not hide an otherwise valid child.
+        memoryBytes = try? values.decodeIfPresent(Double.self, forKey: .memoryBytes)
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, ports, memoryBytes }
 }
 
 struct RunReportedService: Sendable, Identifiable {
@@ -36,7 +53,7 @@ struct RunReportedService: Sendable, Identifiable {
         let ports: [String: Int]?
     }
 
-    let child: ReportedService
+    var child: ReportedService
     var state: ServiceState
     var id: ID { ID(name: child.name, ports: child.ports) }
 }
@@ -116,6 +133,9 @@ struct RunRecord: Decodable, Sendable, Identifiable {
                 let reported = RunReportedService(child: child, state: service.state)
                 if let index = result.firstIndex(where: { $0.id == reported.id }) {
                     if service.state == .running { result[index].state = .running }
+                    if result[index].child.memoryBytes == nil, child.memoryBytes != nil {
+                        result[index].child = child
+                    }
                 } else {
                     result.append(reported)
                 }
