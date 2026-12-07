@@ -152,8 +152,12 @@ describe('CLI status formatting', () => {
 	it('prefixes the start time with its date when the run did not start today', () => {
 		const current = run('current', 'devsess', 'running');
 		const next = Date.parse('2026-09-14T00:00:00.000Z');
+		const date = new Date(startedAt);
+		const since = `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
 		expect(formatStatus([current], false, next)[0]).toMatch(
-			/up 2d 0h \(since \w+\.? \d+ .+\)$/,
+			new RegExp(
+				`up 2d 0h \\(since ${since.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)$`,
+			),
 		);
 	});
 
@@ -370,7 +374,9 @@ describe('CLI status formatting', () => {
 		expect(resolve(undefined, undefined, false)).toBe(false);
 		expect(resolve(undefined, '1', true)).toBe(false);
 		expect(resolve('1', undefined, false)).toBe(true);
-		expect(resolve('', undefined, false)).toBe(true);
+		expect(resolve('', undefined, false)).toBe(false);
+		expect(resolve('', undefined, true)).toBe(true);
+		expect(resolve(undefined, '', true)).toBe(true);
 		expect(resolve('0', undefined, true)).toBe(false);
 		expect(resolve('false', undefined, true)).toBe(false);
 		expect(resolve('0', '1', true)).toBe(false);
@@ -441,5 +447,145 @@ describe('CLI status formatting', () => {
 			'  web      ● running   1h 0m       123  —',
 			'  worker   ○ exited 7                   —',
 		]);
+	});
+
+	it('draws services caught in a startedBy cycle', () => {
+		const base = run('cycle-run', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const cyclic = {
+			...run('cycle-run', 'oagent', 'running'),
+			services: [
+				{ ...base, name: 'a', startedBy: 'b' },
+				{ ...base, name: 'b', startedBy: 'a' },
+				{ ...base, name: 'self', startedBy: 'self' },
+				{ ...base, name: 'root' },
+			],
+		};
+		expect(statusRows(cyclic).map((row) => row.slice(0, 11).trimEnd())).toEqual(
+			['  root', '  a', '  └─ b', '  self'],
+		);
+	});
+
+	it('renders a service stopped by devsess as stopped, not as an exit code', () => {
+		const web = run('r', 'oagent', 'running').services[0];
+		if (web === undefined) return expect.fail('Missing service fixture');
+		const stopped = {
+			...run('live', 'oagent', 'running'),
+			services: [
+				{ ...web, state: 'exited' as const, exitCode: 0, signal: 15 },
+				{ ...web, name: 'db', state: 'running' as const },
+			],
+		};
+		expect(statusRows(stopped)[0]).toBe(
+			'  web      ○ stopped                —',
+		);
+	});
+
+	it('scrubs control characters and truncates by code point in verbose mode', () => {
+		const base = run('v', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const multiline = {
+			...run('v', 'oagent', 'running'),
+			services: [
+				{ ...base, command: 'echo one\ntwo\x1b[31m', cwd: '/work/oagent/a\nb' },
+				{
+					...base,
+					name: 'emoji',
+					command: '😀😀😀😀😀😀😀😀😀😀',
+					children: [{ name: 'db', ports: { 'x\ny': 1, z: 2 } }],
+				},
+			],
+		};
+		const display = (columns: number | undefined) => ({
+			verbose: true,
+			color: false,
+			columns,
+		});
+		const lines = formatStatus(
+			[multiline],
+			false,
+			now,
+			undefined,
+			undefined,
+			display(undefined),
+		);
+		expect(lines).toContain('     $ echo one two [31m   in a b');
+		expect(lines).toContainEqual(expect.stringContaining('x y :1  z :2'));
+		const narrow = formatStatus(
+			[multiline],
+			false,
+			now,
+			undefined,
+			undefined,
+			display(12),
+		);
+		const emoji = narrow.find((line) => line.includes('😀'));
+		expect(emoji).toBe('  │  $ 😀😀😀😀…');
+		expect(Array.from(emoji ?? '')).toHaveLength(12);
+		const tiny = formatStatus(
+			[multiline],
+			false,
+			now,
+			undefined,
+			undefined,
+			display(5),
+		);
+		expect(tiny.every((line) => !line.includes('$ '))).toBe(true);
+	});
+
+	it('styles each footer part and counts orphaned services', () => {
+		const base = run('f', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const mixed = {
+			...run('f', 'oagent', 'running'),
+			services: [
+				{
+					...base,
+					name: 'a',
+					published: { value: { url: 'u' }, publishedAt: startedAt },
+				},
+				{ ...base, name: 'b', state: 'starting' as const },
+				{ ...base, name: 'c', state: 'failed' as const, exitCode: 2 },
+				{ ...base, name: 'd', state: 'orphaned' as const },
+				{ ...base, name: 'e', memoryBytes: 1048575 },
+			],
+		};
+		const lines = formatStatus([mixed], false, now, undefined, undefined, {
+			verbose: false,
+			color: true,
+			columns: undefined,
+		});
+		const footer = lines.at(-1) ?? '';
+		expect(footer).toContain(
+			'\x1b[31m1 failed\x1b[0m\x1b[2m · \x1b[0m\x1b[35m1 orphaned\x1b[0m',
+		);
+		expect(makeAnsiStripper()(footer)).toBe(
+			'  5 services · 1 ready · 2 running · 1 failed · 1 orphaned · 1.0 MB total',
+		);
+		const sized = (memoryBytes: number) =>
+			formatStatus(
+				[{ ...mixed, services: [{ ...base, memoryBytes }] }],
+				false,
+				now,
+			).at(-1);
+		expect(sized(99.97 * 1024 ** 2)).toContain('100 MB total');
+		expect(sized(1023.96 * 1024)).toContain('1.0 MB total');
+	});
+
+	it('separates consecutive detailed runs and following summaries with a blank line', () => {
+		const first = run('first-run', 'one', 'running');
+		const second = run('second-run', 'two', 'running');
+		const third = run('third-run', 'three', 'running');
+		const lines = formatStatus([first, second, third], false, now, '/work/one');
+		const summaries = lines.filter((line) => line.includes(' running ['));
+		expect(summaries).toHaveLength(2);
+		expect(lines.indexOf(summaries[0] ?? '') - 1).toBeGreaterThan(0);
+		expect(lines[lines.indexOf(summaries[0] ?? '') - 1]).toBe('');
+		expect(lines[lines.indexOf(summaries[1] ?? '') - 1]).toBe(summaries[0]);
+		const all = formatStatus([first, second], true, now);
+		expect(all.filter((line) => line === '')).toHaveLength(5);
+		expect(
+			all[all.indexOf('  1 service · 0 ready · 1 running · 0 B total') + 1],
+		).toBe('');
 	});
 });

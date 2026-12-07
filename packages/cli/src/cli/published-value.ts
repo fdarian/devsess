@@ -1,5 +1,8 @@
+export const scrubControlCharacters = (text: string) =>
+	text.replace(/\p{Cc}/gu, ' ');
+
 const singleLine = (text: string) => {
-	const compact = text.replace(/\p{Cc}/gu, ' ');
+	const compact = scrubControlCharacters(text);
 	return compact.length > 160 ? `${compact.slice(0, 157)}…` : compact;
 };
 

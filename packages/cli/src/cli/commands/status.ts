@@ -6,7 +6,10 @@ import { callDaemon } from '../client';
 import { serviceExitCode } from '../exit-status';
 import { captureInvocation } from '../project-matching';
 import type { RunResponse, ServiceChild, ServiceResponse } from '../protocol';
-import { formatPublishedValue } from '../published-value';
+import {
+	formatPublishedValue,
+	scrubControlCharacters,
+} from '../published-value';
 import { isActive, isRunActive, type RunRecord } from '../registry';
 import { runSelector, shortRunId } from '../run-id';
 import {
@@ -59,15 +62,17 @@ const clockTime = (startedAt: string, now: number) => {
 	return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`;
 };
 
-export const formatMemory = (bytes: number) => {
-	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	let value = bytes;
-	let unit = 0;
-	while (value >= 1024 && unit < units.length - 1) {
-		value /= 1024;
-		unit += 1;
-	}
-	return `${value.toFixed(unit === 0 || value >= 100 ? 0 : 1)} ${units[unit]}`;
+const memoryUnits = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+// Unit and decimals are chosen from the rounded value so 1048575 B reads
+// "1.0 MB" rather than "1024 KB", and 99.97 MB reads "100 MB" rather than "100.0 MB".
+const formatMemory = (bytes: number) => {
+	const tenths = (index: number) =>
+		Math.round((bytes / 1024 ** index) * 10) / 10;
+	const found = memoryUnits.findIndex((_, index) => tenths(index) < 1024);
+	const index = found === -1 ? memoryUnits.length - 1 : found;
+	const decimals = index === 0 || tenths(index) >= 100 ? 0 : 1;
+	return `${(bytes / 1024 ** index).toFixed(decimals)} ${memoryUnits[index]}`;
 };
 
 const tildify = (path: string) => {
@@ -83,8 +88,12 @@ const cwdWithinProject = (run: RunResponse, cwd: string) => {
 	return path;
 };
 
-const truncate = (text: string, width: number) =>
-	text.length > width ? `${text.slice(0, Math.max(0, width - 1))}…` : text;
+const truncate = (text: string, width: number) => {
+	const points = Array.from(text);
+	return points.length > width
+		? `${points.slice(0, Math.max(0, width - 1)).join('')}…`
+		: text;
+};
 
 const signalName = (signal: number) => {
 	const entry = Object.entries(constants.signals).find(
@@ -118,6 +127,9 @@ const statusLabel = (service: ServiceResponse, style: Style) => {
 		case 'orphaned':
 			return style.magenta('! orphaned');
 		case 'exited':
+			// A service devsess stopped records exit 0 plus the termination signal.
+			if (service.signal !== undefined && service.signal > 0)
+				return style.dim('○ stopped');
 			return style.dim(`○ exited ${exitStatusText(service)}`);
 		case 'failed':
 			if (exitedWithoutFailure(service)) return style.dim('○ exited 0');
@@ -131,7 +143,9 @@ const portsText = (child: ServiceChild) => {
 	if (child.ports === undefined) return '';
 	const ports = Object.entries(child.ports);
 	if (ports.length === 1) return ports.map((port) => `:${port[1]}`).join('');
-	return ports.map((port) => `${port[0]} :${port[1]}`).join('  ');
+	return ports
+		.map((port) => `${scrubControlCharacters(port[0])} :${port[1]}`)
+		.join('  ');
 };
 
 type Row =
@@ -156,15 +170,19 @@ const treeRows = (services: ReadonlyArray<ServiceResponse>) => {
 				: service.startedBy === parent,
 		);
 	const rows: Row[] = [];
+	const visited = new Set<string>();
 	const visit = (service: ServiceResponse, branch: string, stem: string) => {
+		visited.add(service.name);
 		const resources = service.children ?? [];
-		const dependents = dependentsOf(service.name);
+		const dependents = dependentsOf(service.name).filter(
+			(dependent) => !visited.has(dependent.name),
+		);
 		const total = resources.length + dependents.length;
 		rows.push({
 			kind: 'service',
 			service,
-			label: branch + service.name,
-			detailPrefix: stem + (total > 0 ? '│  ' : '   '),
+			label: `${branch}${service.name}`,
+			detailPrefix: `${stem}${total > 0 ? '│  ' : '   '}`,
 		});
 		resources.forEach((child, index) => {
 			const last = index === total - 1;
@@ -184,6 +202,9 @@ const treeRows = (services: ReadonlyArray<ServiceResponse>) => {
 		});
 	};
 	for (const root of dependentsOf(undefined)) visit(root, '', '');
+	// Services in a startedBy cycle have no real root, so draw them as roots.
+	for (const service of services)
+		if (!visited.has(service.name)) visit(service, '', '');
 	return rows;
 };
 
@@ -298,17 +319,22 @@ const renderTable = (
 	for (const entry of cells) {
 		lines.push(render(entry.cells));
 		if (display.verbose && entry.row.kind === 'service') {
-			const cwd = cwdWithinProject(run, entry.row.service.cwd);
-			const text = `$ ${entry.row.service.command}${cwd === '' ? '' : `   in ${cwd}`}`;
-			const indent = `  ${entry.row.detailPrefix}`;
-			lines.push(
-				style.dim(
-					indent +
-						(display.columns === undefined
-							? text
-							: truncate(text, display.columns - indent.length)),
-				),
+			const cwd = scrubControlCharacters(
+				cwdWithinProject(run, entry.row.service.cwd),
 			);
+			const command = scrubControlCharacters(entry.row.service.command);
+			const text = `$ ${command}${cwd === '' ? '' : `   in ${cwd}`}`;
+			const indent = `  ${entry.row.detailPrefix}`;
+			if (display.columns === undefined) {
+				lines.push(style.dim(`${indent}${text}`));
+			} else if (display.columns > indent.length) {
+				// Anything shorter than indent + "…" cannot fit, so the line is dropped.
+				lines.push(
+					style.dim(
+						`${indent}${truncate(text, display.columns - indent.length)}`,
+					),
+				);
+			}
 		}
 	}
 	return lines;
@@ -316,7 +342,12 @@ const renderTable = (
 
 const formatFooter = (run: RunResponse, style: Style) => {
 	const active = run.services.filter((service) => isActive(service.state));
-	const ready = active.filter((service) => service.published !== undefined);
+	const ready = active.filter(
+		(service) => service.state === 'running' && service.published !== undefined,
+	);
+	const orphaned = run.services.filter(
+		(service) => service.state === 'orphaned',
+	);
 	const failed = run.services.filter(
 		(service) => service.state === 'failed' && !exitedWithoutFailure(service),
 	);
@@ -325,15 +356,18 @@ const formatFooter = (run: RunResponse, style: Style) => {
 			service.memoryBytes === undefined ? [] : [service.memoryBytes],
 		)
 		.reduce((sum, bytes) => sum + bytes, 0);
-	return style.dim(
-		[
+	return [
+		style.dim(
 			`${run.services.length} ${run.services.length === 1 ? 'service' : 'services'}`,
-			`${ready.length} ready`,
-			`${active.length - ready.length} running`,
-			...(failed.length > 0 ? [style.red(`${failed.length} failed`)] : []),
-			`${formatMemory(memory)} total`,
-		].join(' · '),
-	);
+		),
+		style.dim(`${ready.length} ready`),
+		style.dim(`${active.length - ready.length} running`),
+		...(failed.length > 0 ? [style.red(`${failed.length} failed`)] : []),
+		...(orphaned.length > 0
+			? [style.magenta(`${orphaned.length} orphaned`)]
+			: []),
+		style.dim(`${formatMemory(memory)} total`),
+	].join(style.dim(' · '));
 };
 
 export const formatStatus = (
@@ -374,11 +408,18 @@ export const formatStatus = (
 		)
 			? ` — ${run.canonicalCwd}`
 			: '';
-	const lines = visible.flatMap((run) =>
-		detailed(run)
-			? formatRun(run, now, knownRuns, display)
-			: [formatRunLine(run, now, knownRuns, location(run))],
-	);
+	const lines = visible.flatMap((run, index) => {
+		const isDetailed = detailed(run);
+		const previous = visible[index - 1];
+		const separator =
+			previous !== undefined && (isDetailed || detailed(previous)) ? [''] : [];
+		return [
+			...separator,
+			...(isDetailed
+				? formatRun(run, now, knownRuns, display)
+				: [formatRunLine(run, now, knownRuns, location(run))]),
+		];
+	});
 	return visible.every(detailed)
 		? lines
 		: [
