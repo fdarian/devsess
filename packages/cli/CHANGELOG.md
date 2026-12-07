@@ -1,5 +1,12 @@
 # @devsess/cli
 
+## 0.2.2
+
+### Patch Changes
+
+- b574907: `devsess status` now prints a colored service table with a dependency tree, per-service uptime, memory, PID and URL, and `-v`/`--verbose` adds each service's command and working directory.
+- de919b9: `devsess status` shows a separate memory and PID for shared-host children instead of counting them toward the service that spawned them.
+
 ## 0.2.1
 
 ### Patch Changes

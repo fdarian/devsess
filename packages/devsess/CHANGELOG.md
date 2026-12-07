@@ -1,5 +1,11 @@
 # devsess
 
+## 0.10.1
+
+### Patch Changes
+
+- de919b9: `devsess status` shows a separate memory and PID for shared-host children instead of counting them toward the service that spawned them.
+
 ## 0.10.0
 
 ### Minor Changes
