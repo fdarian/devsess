@@ -1,20 +1,28 @@
 import { isAbsolute } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { Identifier } from './identifiers';
-import { RunRecordSchema, ServiceRecordSchema } from './registry';
+import { ProcessId, RunRecordSchema, ServiceRecordSchema } from './registry';
 
 export const ServiceChildSchema = Schema.Struct({
 	name: Identifier,
 	ports: Schema.optionalKey(Schema.Record(Schema.String, Schema.Int)),
+	/** Set when the child runs in its own OS process, e.g. a shared host. */
+	pid: Schema.optionalKey(ProcessId),
 });
 export type ServiceChild = typeof ServiceChildSchema.Type;
 
+const MemoryBytes = Schema.Int.check(Schema.makeFilter((value) => value >= 0));
+
+export const ServiceChildResponseSchema = Schema.Struct({
+	...ServiceChildSchema.fields,
+	memoryBytes: Schema.optionalKey(MemoryBytes),
+});
+export type ServiceChildResponse = typeof ServiceChildResponseSchema.Type;
+
 export const ServiceResponseSchema = Schema.Struct({
 	...ServiceRecordSchema.fields,
-	children: Schema.optionalKey(Schema.Array(ServiceChildSchema)),
-	memoryBytes: Schema.optionalKey(
-		Schema.Int.check(Schema.makeFilter((value) => value >= 0)),
-	),
+	children: Schema.optionalKey(Schema.Array(ServiceChildResponseSchema)),
+	memoryBytes: Schema.optionalKey(MemoryBytes),
 });
 export type ServiceResponse = typeof ServiceResponseSchema.Type;
 export const RunResponseSchema = Schema.Struct({

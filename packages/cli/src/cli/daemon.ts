@@ -446,6 +446,7 @@ export const makeDaemon = (options: {
 		const awaiting = makeAwaitService({ registry, terminals, runStart });
 		const dispatcher = makeRequestDispatcher({
 			registry,
+			processes,
 			terminals,
 			environments,
 			sockets,

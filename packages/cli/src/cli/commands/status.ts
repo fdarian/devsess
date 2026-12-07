@@ -5,7 +5,11 @@ import { FileSystem } from 'effect/FileSystem';
 import { callDaemon } from '../client';
 import { serviceExitCode } from '../exit-status';
 import { captureInvocation } from '../project-matching';
-import type { RunResponse, ServiceChild, ServiceResponse } from '../protocol';
+import type {
+	RunResponse,
+	ServiceChildResponse,
+	ServiceResponse,
+} from '../protocol';
 import {
 	formatPublishedValue,
 	scrubControlCharacters,
@@ -139,7 +143,7 @@ const statusLabel = (service: ServiceResponse, style: Style) => {
 	}
 };
 
-const portsText = (child: ServiceChild) => {
+const portsText = (child: ServiceChildResponse) => {
 	if (child.ports === undefined) return '';
 	const ports = Object.entries(child.ports);
 	if (ports.length === 1) return ports.map((port) => `:${port[1]}`).join('');
@@ -157,7 +161,7 @@ type Row =
 	  }
 	| {
 			readonly kind: 'resource';
-			readonly child: ServiceChild;
+			readonly child: ServiceChildResponse;
 			readonly label: string;
 	  };
 
@@ -248,8 +252,11 @@ const rowCells = (row: Row, style: Style, now: number): Cells => {
 			service: style.dim(row.label),
 			status: '',
 			up: '',
-			mem: '',
-			pid: '',
+			mem:
+				row.child.memoryBytes === undefined
+					? ''
+					: formatMemory(row.child.memoryBytes),
+			pid: row.child.pid === undefined ? '' : style.dim(String(row.child.pid)),
 			url: style.dim(portsText(row.child)),
 		};
 	const service = row.service;
@@ -351,11 +358,17 @@ const formatFooter = (run: RunResponse, style: Style) => {
 	const failed = run.services.filter(
 		(service) => service.state === 'failed' && !exitedWithoutFailure(service),
 	);
-	const memory = active
-		.flatMap((service) =>
+	// A shared host appears under every service that consumes it but is one process.
+	const hostMemory = new Map<number, number>();
+	for (const child of active.flatMap((service) => service.children ?? []))
+		if (child.pid !== undefined && child.memoryBytes !== undefined)
+			hostMemory.set(child.pid, child.memoryBytes);
+	const memory = [
+		...active.flatMap((service) =>
 			service.memoryBytes === undefined ? [] : [service.memoryBytes],
-		)
-		.reduce((sum, bytes) => sum + bytes, 0);
+		),
+		...hostMemory.values(),
+	].reduce((sum, bytes) => sum + bytes, 0);
 	return [
 		style.dim(
 			`${run.services.length} ${run.services.length === 1 ? 'service' : 'services'}`,

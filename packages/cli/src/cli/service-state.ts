@@ -21,9 +21,14 @@ import {
 } from './registry';
 import { TERMINATION_TERM_SIGNAL } from './termination';
 
+export type LiveChild = ServiceChild & {
+	/** Start time of the process that held `pid` when it was reported; a mismatch later means the pid was reused. */
+	startedAt?: string;
+};
+
 export type LiveService = {
 	readonly instanceId: string;
-	children: Array<ServiceChild>;
+	children: Array<LiveChild>;
 	readonly terminal: IPty;
 	readonly address: LogAddress;
 	readonly ownership: LiveProcessOwnership;

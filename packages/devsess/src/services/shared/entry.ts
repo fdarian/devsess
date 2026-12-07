@@ -36,6 +36,7 @@ const program = Effect.gen(function* () {
 		const line = yield* Schema.encodeEffect(readyMessage(output))({
 			output: result.value,
 			ports: result.ports,
+			pid: process.pid,
 		});
 		yield* serveHost(paths, line, close);
 	}).pipe(Effect.ensuring(close));

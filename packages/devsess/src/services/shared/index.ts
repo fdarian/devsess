@@ -52,7 +52,7 @@ export const runShared = <Port extends string, A>(
 		const ready = yield* Schema.decodeUnknownEffect(
 			readyMessage(options.output),
 		)(lease.line).pipe(withServiceError(`Invalid shared output from ${name}`));
-		yield* reportDaemonService(name, ready.ports);
+		yield* reportDaemonService(name, ready.ports, ready.pid);
 		return {
 			value: ready.output,
 			ports: ready.ports as Readonly<Record<Port, number>>,

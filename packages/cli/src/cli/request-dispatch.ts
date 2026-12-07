@@ -1,5 +1,5 @@
 import type { Socket } from 'node:net';
-import { Deferred, Effect, Exit } from 'effect';
+import { Deferred, Effect, Exit, Option } from 'effect';
 import type { FileSystem } from 'effect/FileSystem';
 import type { Path } from 'effect/Path';
 import type { Scope } from 'effect/Scope';
@@ -8,8 +8,21 @@ import { DaemonError, errorMessage } from './daemon-errors';
 import { type ServiceExit, serviceExitCode } from './exit-status';
 import type { LogAddress } from './logs';
 import type { OutputWorker } from './output-worker';
-import { makeMemorySampler, serviceMemoryBytes } from './processes';
-import { type DaemonRequest, decodeRequest, decodeRequestId } from './protocol';
+import {
+	makeMemorySampler,
+	measureSeparateProcesses,
+	type ProcessesService,
+	type SeparateProcess,
+	separateProcessLeader,
+	serviceMemoryBytes,
+	type TreeProcess,
+} from './processes';
+import {
+	type DaemonRequest,
+	decodeRequest,
+	decodeRequestId,
+	type ServiceChildResponse,
+} from './protocol';
 import { resizePty, writePty } from './pty';
 import {
 	bestEffortPrune,
@@ -23,6 +36,7 @@ import type { RunStop } from './run-stop';
 import {
 	aggregateState,
 	completedExit,
+	type LiveChild,
 	type LiveService,
 	type ServiceStateApi,
 	serviceKey,
@@ -96,6 +110,7 @@ export const makeRequestDispatcher = (options: {
 	readonly subscriptions: Subscriptions;
 	readonly runStart: RunStart;
 	readonly runStop: RunStop;
+	readonly processes: Pick<ProcessesService, 'capture'>;
 	readonly memorySample?: ReturnType<typeof makeMemorySampler>;
 	readonly info?: () => Effect.Effect<unknown, unknown, FileSystem | Path>;
 	readonly requestShutdown?: Effect.Effect<void>;
@@ -129,41 +144,88 @@ export const makeRequestDispatcher = (options: {
 		options.memorySample === undefined
 			? makeMemorySampler()
 			: options.memorySample;
+	const activeServices = (run: RunRecord) =>
+		run.services.flatMap((service) => {
+			if (!isActive(service.state) || service.process === undefined) return [];
+			const live = options.terminals.get(
+				serviceKey({ runId: run.runId, serviceName: service.name }),
+			);
+			return [
+				{
+					service,
+					process: service.process,
+					children:
+						live !== undefined && live.exit === undefined ? live.children : [],
+				},
+			];
+		});
+	const separateLeader = (
+		tree: ReadonlyArray<TreeProcess>,
+		child: LiveChild,
+	) => {
+		if (child.pid === undefined || child.startedAt === undefined)
+			return undefined;
+		const leader = separateProcessLeader(tree, child.pid);
+		return leader?.startedAt === child.startedAt ? leader : undefined;
+	};
 	const withTelemetry = (runs: ReadonlyArray<RunRecord>) =>
 		Effect.gen(function* () {
-			if (
-				!runs.some((run) =>
-					run.services.some(
-						(service) =>
-							isActive(service.state) && service.process !== undefined,
-					),
-				)
-			)
-				return runs;
+			if (!runs.some((run) => activeServices(run).length > 0)) return runs;
 			const tree = yield* memorySample;
-			return runs.map((run) => ({
-				...run,
-				services: run.services.map((service) => {
-					if (!isActive(service.state) || service.process === undefined)
-						return service;
-					const live = options.terminals.get(
-						serviceKey({ runId: run.runId, serviceName: service.name }),
-					);
-					const children =
-						live !== undefined &&
-						live.exit === undefined &&
-						live.children.length > 0
-							? { children: [...live.children] }
-							: {};
-					const memoryBytes =
-						tree === undefined
-							? undefined
-							: serviceMemoryBytes(tree, service.process);
-					return memoryBytes === undefined
-						? { ...service, ...children }
-						: { ...service, ...children, memoryBytes };
-				}),
-			}));
+			// Shared hosts are per checkout, so one host can serve several runs.
+			const everyRun = yield* options.registry.list;
+			const active = everyRun.flatMap(activeServices);
+			const servicePids = new Set(active.map((entry) => entry.process.pid));
+			const leaders = new Map<number, TreeProcess>();
+			if (tree !== undefined)
+				for (const child of active.flatMap((entry) => entry.children)) {
+					if (child.pid === undefined || servicePids.has(child.pid)) continue;
+					const leader = separateLeader(tree, child);
+					if (leader !== undefined) leaders.set(leader.pid, leader);
+				}
+			const measured =
+				tree === undefined
+					? new Map<number, SeparateProcess>()
+					: measureSeparateProcesses(tree, [...leaders.values()]);
+			const excluded = new Set(
+				[...measured.values()].flatMap((process) => [...process.pids]),
+			);
+			const childResponse = (child: LiveChild): ServiceChildResponse => {
+				const own = {
+					name: child.name,
+					...(child.ports === undefined ? {} : { ports: child.ports }),
+				};
+				const separate =
+					tree === undefined ||
+					child.pid === undefined ||
+					separateLeader(tree, child) === undefined
+						? undefined
+						: measured.get(child.pid);
+				return separate === undefined || child.pid === undefined
+					? own
+					: { ...own, pid: child.pid, memoryBytes: separate.memoryBytes };
+			};
+			return runs.map((run) => {
+				const entries = activeServices(run);
+				return {
+					...run,
+					services: run.services.map((service) => {
+						const entry = entries.find((value) => value.service === service);
+						if (entry === undefined) return service;
+						const children =
+							entry.children.length === 0
+								? {}
+								: { children: entry.children.map(childResponse) };
+						const memoryBytes =
+							tree === undefined
+								? undefined
+								: serviceMemoryBytes(tree, entry.process, excluded);
+						return memoryBytes === undefined
+							? { ...service, ...children }
+							: { ...service, ...children, memoryBytes };
+					}),
+				};
+			});
 		});
 	const forgetFinished = (runId: string) =>
 		options.registry.get(runId).pipe(
@@ -242,7 +304,7 @@ export const makeRequestDispatcher = (options: {
 			incoming.method === 'reportService' ||
 			incoming.method === 'retractService'
 		)
-			return Effect.sync(() => {
+			return Effect.gen(function* () {
 				const live = options.terminals.get(
 					serviceKey({
 						runId: incoming.params.runId,
@@ -255,25 +317,36 @@ export const makeRequestDispatcher = (options: {
 					incoming.params.instanceId !== live.instanceId
 				)
 					return {};
-				const children = live.children;
-				if (incoming.method === 'retractService')
-					live.children = children.filter(
+				if (incoming.method === 'retractService') {
+					live.children = live.children.filter(
 						(child) => child.name !== incoming.params.name,
 					);
-				else {
-					const child = {
-						name: incoming.params.name,
-						...(incoming.params.ports === undefined
-							? {}
-							: { ports: incoming.params.ports }),
-					};
-					const index = children.findIndex(
-						(value) => value.name === child.name,
-					);
-					if (index === -1) children.push(child);
-					else children[index] = child;
-					live.children = children;
+					return {};
 				}
+				// Pinned now so a pid reused later is not mistaken for the host that reported.
+				const captured =
+					incoming.params.pid === undefined
+						? Option.none()
+						: yield* options.processes
+								.capture(incoming.params.pid)
+								.pipe(Effect.option);
+				const child: LiveChild = {
+					name: incoming.params.name,
+					...(incoming.params.ports === undefined
+						? {}
+						: { ports: incoming.params.ports }),
+					...(Option.isSome(captured)
+						? {
+								pid: captured.value.pid,
+								startedAt: captured.value.startedAt,
+							}
+						: {}),
+				};
+				const children = live.children;
+				const index = children.findIndex((value) => value.name === child.name);
+				if (index === -1) children.push(child);
+				else children[index] = child;
+				live.children = children;
 				return {};
 			});
 		if (incoming.method === 'publish' || incoming.method === 'unpublish')

@@ -13,7 +13,9 @@ const ServiceStateSchema = Schema.Union([
 	Schema.Literal('orphaned'),
 ]);
 
-const ProcessId = Schema.Int.check(Schema.makeFilter((value) => value > 1));
+export const ProcessId = Schema.Int.check(
+	Schema.makeFilter((value) => value > 1),
+);
 
 export type ServiceState = typeof ServiceStateSchema.Type;
 
