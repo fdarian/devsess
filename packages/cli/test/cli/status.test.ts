@@ -312,6 +312,51 @@ describe('CLI status formatting', () => {
 		);
 	});
 
+	it('shows memory and pid on child rows and counts a shared host once in the footer', () => {
+		const base = run('host-run', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const process = (pid: number) => ({
+			pid,
+			processGroupId: pid,
+			startedAt,
+		});
+		const postgres = {
+			name: 'postgres',
+			ports: { sql: 5432 },
+			pid: 900,
+			memoryBytes: 100 * 1024 ** 2,
+		};
+		const hosted: RunResponse = {
+			...run('host-run', 'oagent', 'running'),
+			services: [
+				{
+					...base,
+					name: 'web',
+					process: process(101),
+					memoryBytes: 50 * 1024 ** 2,
+					children: [postgres],
+				},
+				{
+					...base,
+					name: 'api',
+					process: process(102),
+					memoryBytes: 30 * 1024 ** 2,
+					children: [postgres, { name: 'redis', ports: { cache: 6379 } }],
+				},
+			],
+		};
+		expect(statusRows(hosted)).toEqual([
+			'  web          ● running  1h 0m  50.0 MB  101  —',
+			'  └─ postgres                     100 MB  900  :5432',
+			'  api          ● running  1h 0m  30.0 MB  102  —',
+			'  ├─ postgres                     100 MB  900  :5432',
+			'  └─ redis                                     :6379',
+		]);
+		expect(formatStatus([hosted], false, now).at(-1)).toBe(
+			'  2 services · 0 ready · 2 running · 180 MB total',
+		);
+	});
+
 	it('marks a running service that awaits publication as waiting', () => {
 		const base = run('wait-run', 'oagent', 'running').services[0];
 		if (base === undefined) return expect.fail('Missing service fixture');

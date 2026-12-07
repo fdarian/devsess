@@ -167,4 +167,25 @@ describe('CLI protocol validation', () => {
 				expect(unpublished.method).toBe('unpublish');
 			}),
 	);
+
+	it.effect('decodes reportService with a pid and tolerates its absence', () =>
+		Effect.gen(function* () {
+			const frame = (params: Record<string, unknown>) =>
+				JSON.stringify({
+					version: 1,
+					requestId: 'report',
+					method: 'reportService',
+					params: { runId: 'run', service: 'web', name: 'postgres', ...params },
+				});
+			const withPid = yield* decodeRequest(frame({ pid: 4242 }));
+			expect(withPid.params).toHaveProperty('pid', 4242);
+			const without = yield* decodeRequest(frame({}));
+			expect(without.params).not.toHaveProperty('pid');
+			// A newer library may send fields this daemon does not know yet.
+			const extra = yield* decodeRequest(frame({ pid: 4242, future: true }));
+			expect(extra.params).toHaveProperty('pid', 4242);
+			const invalid = yield* Effect.exit(decodeRequest(frame({ pid: 1 })));
+			expect(invalid._tag).toBe('Failure');
+		}),
+	);
 });

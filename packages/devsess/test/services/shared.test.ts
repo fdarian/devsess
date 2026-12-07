@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NodeServices } from '@effect/platform-node';
-import { Effect, Exit, Scope } from 'effect';
+import { Effect, Exit, Schema, Scope } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Service } from '../../src/services/index';
 import {
@@ -18,6 +18,7 @@ import {
 	hostPaths,
 	type Lease,
 	launchHost,
+	readyMessage,
 } from '../../src/services/shared/protocol';
 import { fixture } from './shared-fixture';
 import { getPrivateService } from './shared-private-fixture';
@@ -175,6 +176,10 @@ describe('shared host protocol (real detached processes)', () => {
 		try {
 			leases.push(...(await Promise.all([acquire(), acquire()])));
 			expect(leases[0]?.line).toBe(leases[1]?.line);
+			const ready = Schema.decodeUnknownSync(
+				readyMessage(Schema.Struct({ pid: Schema.Number })),
+			)(leases[0]?.line);
+			expect(ready.pid).toBe(ready.output.pid);
 			leases.push(await acquire());
 			expect(
 				(await readFile(eventsFile, 'utf8')).match(/start /g),
@@ -245,4 +250,26 @@ describe('shared host protocol (real detached processes)', () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	}, 40_000);
+});
+
+describe('shared ready message pid', () => {
+	const message = readyMessage(Schema.String);
+	it('round-trips the host pid', () => {
+		const line = Schema.encodeSync(message)({
+			output: 'x',
+			ports: { sql: 5432 },
+			pid: 4242,
+		});
+		expect(Schema.decodeUnknownSync(message)(line)).toEqual({
+			output: 'x',
+			ports: { sql: 5432 },
+			pid: 4242,
+		});
+	});
+	it('decodes a line from a host that predates the pid', () => {
+		const decoded = Schema.decodeUnknownSync(message)(
+			'{"output":"x","ports":{"sql":5432}}',
+		);
+		expect(decoded).not.toHaveProperty('pid');
+	});
 });

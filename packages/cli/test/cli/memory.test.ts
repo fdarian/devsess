@@ -13,6 +13,7 @@ import {
 	makeMemorySampler,
 	ProcessError,
 	parseProcessTree,
+	serviceFootprint,
 	serviceMemoryBytes,
 } from '../../src/cli/processes';
 import type { ServiceResponse } from '../../src/cli/protocol';
@@ -59,6 +60,127 @@ const run: RunRecord = {
 		},
 	],
 };
+
+describe('service footprint', () => {
+	// web 100 (group 100) spawned host 300 in its own group, which has a worker 301.
+	const hosted = parseProcessTree(
+		[
+			'100 1 100 S Tue Sep 22 00:00:00 2026 1024',
+			'101 100 100 S Tue Sep 22 00:00:00 2026 2048',
+			'300 100 300 S Tue Sep 22 00:00:00 2026 4096',
+			'301 300 301 S Tue Sep 22 00:00:00 2026 8192',
+			'400 1 400 S Tue Sep 22 00:00:00 2026 16384',
+		].join('\n'),
+	);
+	it('counts a separate-process child once for itself and not for its parent', () => {
+		expect(serviceMemoryBytes(hosted, identity)).toBe(15360 * 1024);
+		const footprint = serviceFootprint(hosted, identity, [300]);
+		expect(footprint.memoryBytes).toBe(3072 * 1024);
+		expect(footprint.children.get(300)).toBe(12288 * 1024);
+	});
+	it('ignores a child pid inside the service group, the service pid, and unknown pids', () => {
+		const footprint = serviceFootprint(hosted, identity, [
+			101,
+			100,
+			999,
+			undefined,
+		]);
+		expect(footprint.memoryBytes).toBe(15360 * 1024);
+		expect(footprint.children.size).toBe(0);
+	});
+	it.effect(
+		'stores the reported pid and attaches child and parent memory',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					const root = yield* makeTempDir;
+					const registry = yield* Registry.pipe(
+						Effect.provide(
+							Registry.layer({
+								dataDirectory: root,
+								logsDirectory: join(root, 'logs'),
+							}),
+						),
+					);
+					yield* registry.reserve(run);
+					const live: LiveService = {
+						instanceId: 'instance',
+						children: [],
+						exit: undefined,
+						address: { runId: 'run', serviceName: 'web' },
+						ownership: { identity, terminate: Effect.succeed(undefined) },
+						drained: yield* Deferred.make<void>(),
+						lease: undefined,
+						terminal: {} as never,
+					};
+					const dispatcher = makeRequestDispatcher({
+						registry,
+						memorySample: makeMemorySampler(() => Effect.succeed(hosted)),
+						terminals: new Map([['run:web', live]]),
+						environments: new Map(),
+						sockets: new Map(),
+						output: {} as never,
+						serviceState: {} as never,
+						subscriptions: {} as never,
+						runStart: {} as never,
+						runStop: {} as never,
+						reply: () => Effect.void,
+						fail: () => Effect.void,
+					});
+					const report = (name: string, pid?: number) =>
+						dispatcher.processRequest(
+							{
+								version: 1 as const,
+								requestId: 'report',
+								method: 'reportService' as const,
+								params: {
+									runId: 'run',
+									service: 'web',
+									name,
+									instanceId: 'instance',
+									...(pid === undefined ? {} : { pid }),
+								},
+							},
+							undefined,
+						);
+					yield* report('postgres', 300);
+					yield* report('in-process', 101);
+					yield* report('legacy');
+					expect(live.children).toEqual([
+						{ name: 'postgres', pid: 300 },
+						{ name: 'in-process', pid: 101 },
+						{ name: 'legacy' },
+					]);
+					const fetched = yield* dispatcher
+						.processRequest(
+							{
+								version: 1,
+								requestId: 'get',
+								method: 'getRun',
+								params: { runId: 'run' },
+							},
+							undefined,
+						)
+						.pipe(Effect.flatMap(decodeRunResponse));
+					const web = fetched.services[0];
+					expect(web?.memoryBytes).toBe(3072 * 1024);
+					expect(web?.children).toEqual([
+						{ name: 'postgres', pid: 300, memoryBytes: 12288 * 1024 },
+						{ name: 'in-process', pid: 101 },
+						{ name: 'legacy' },
+					]);
+				}),
+			),
+	);
+	it('leaves an unmeasurable child inside its parent', () => {
+		const unmeasured = hosted.map((process) =>
+			process.pid === 301 ? { ...process, memoryBytes: undefined } : process,
+		);
+		const footprint = serviceFootprint(unmeasured, identity, [300]);
+		expect(footprint.children.get(300)).toBeUndefined();
+		expect(footprint.memoryBytes).toBeUndefined();
+	});
+});
 
 describe('service memory', () => {
 	it.effect(
