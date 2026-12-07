@@ -1,4 +1,6 @@
-import { Effect } from 'effect';
+import { constants, homedir } from 'node:os';
+import { relative, sep } from 'node:path';
+import { Config, Effect, Option } from 'effect';
 import { FileSystem } from 'effect/FileSystem';
 import { callDaemon } from '../client';
 import { serviceExitCode } from '../exit-status';
@@ -7,6 +9,14 @@ import type { RunResponse, ServiceChild, ServiceResponse } from '../protocol';
 import { formatPublishedValue } from '../published-value';
 import { isActive, isRunActive, type RunRecord } from '../registry';
 import { runSelector, shortRunId } from '../run-id';
+import {
+	colorEnabled,
+	makeStyle,
+	padEnd,
+	padStart,
+	type Style,
+	visibleLength,
+} from '../style';
 import {
 	CommandError,
 	containsPath,
@@ -27,56 +37,303 @@ const elapsed = (startedAt: string, now: number) => {
 	return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m ${duration % 60}s`;
 };
 
-const formatMemory = (bytes: number) => {
+const uptime = (startedAt: string, now: number) => {
+	const seconds = Math.floor((now - Date.parse(startedAt)) / 1000);
+	if (!Number.isFinite(seconds)) return 'unknown';
+	const days = Math.floor(seconds / 86400);
+	const hours = Math.floor((seconds % 86400) / 3600);
+	const minutes = Math.floor((seconds % 3600) / 60);
+	if (days > 0) return `${days}d ${hours}h`;
+	if (hours > 0) return `${hours}h ${minutes}m`;
+	if (minutes > 0) return `${minutes}m`;
+	return `${Math.max(0, seconds)}s`;
+};
+
+const clockTime = (startedAt: string, now: number) => {
+	const date = new Date(startedAt);
+	const time = date.toLocaleTimeString(undefined, {
+		hour: '2-digit',
+		minute: '2-digit',
+	});
+	if (date.toDateString() === new Date(now).toDateString()) return time;
+	return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${time}`;
+};
+
+export const formatMemory = (bytes: number) => {
 	const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-	const index = Math.min(
-		bytes === 0 ? 0 : Math.floor(Math.log(bytes) / Math.log(1024)),
-		units.length - 1,
+	let value = bytes;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(unit === 0 || value >= 100 ? 0 : 1)} ${units[unit]}`;
+};
+
+const tildify = (path: string) => {
+	const home = homedir();
+	return path === home || path.startsWith(`${home}${sep}`)
+		? `~${path.slice(home.length)}`
+		: path;
+};
+
+const cwdWithinProject = (run: RunResponse, cwd: string) => {
+	const path = relative(run.canonicalCwd, cwd);
+	if (path === '..' || path.startsWith(`..${sep}`)) return tildify(cwd);
+	return path;
+};
+
+const truncate = (text: string, width: number) =>
+	text.length > width ? `${text.slice(0, Math.max(0, width - 1))}…` : text;
+
+const signalName = (signal: number) => {
+	const entry = Object.entries(constants.signals).find(
+		(candidate) => candidate[1] === signal,
 	);
-	return `${(bytes / 1024 ** index).toFixed(index === 0 ? 0 : 1)} ${units[index]}`;
+	return entry === undefined ? `signal ${signal}` : entry[0];
 };
 
-export const formatService = (service: ServiceResponse) => {
-	const state =
-		service.state === 'failed' &&
-		service.exitCode === 0 &&
-		service.signal === undefined
-			? 'exited'
-			: service.state;
-	const readiness = service.published === undefined ? '' : ' ready';
-	const pid =
-		service.process === undefined ? '' : ` pid ${service.process.pid}`;
-	const exit =
-		service.exitCode === undefined
-			? ''
-			: ` exit ${serviceExitCode({ exitCode: service.exitCode, signal: service.signal })}`;
-	const signal =
-		service.signal === undefined || service.signal === 0
-			? ''
-			: ` (signal ${service.signal})`;
-	const value =
-		service.published === undefined
-			? ''
-			: ` — ${formatPublishedValue(service.published.value)}`;
-	const memory =
-		isActive(service.state) && service.memoryBytes !== undefined
-			? ` ${formatMemory(service.memoryBytes)}`
-			: '';
-	const name =
-		service.startedBy === undefined
-			? service.name
-			: `${service.name} (started by ${service.startedBy})`;
-	return `  ${name}: ${state}${readiness}${pid}${memory}${exit}${signal} — ${service.command} (cwd: ${service.cwd})${value}`;
+const exitedWithoutFailure = (service: ServiceResponse) =>
+	service.state === 'failed' &&
+	service.exitCode === 0 &&
+	service.signal === undefined;
+
+const exitStatusText = (service: ServiceResponse) =>
+	service.exitCode === undefined
+		? 'unknown'
+		: String(
+				serviceExitCode({ exitCode: service.exitCode, signal: service.signal }),
+			);
+
+const statusLabel = (service: ServiceResponse, style: Style) => {
+	switch (service.state) {
+		case 'running':
+			if (service.published !== undefined) return style.green('● ready');
+			if (service.awaitPublish === true) return style.yellow('◐ waiting');
+			return style.green('● running');
+		case 'starting':
+			return style.yellow('◐ starting');
+		case 'stopping':
+			return style.yellow('◌ stopping');
+		case 'orphaned':
+			return style.magenta('! orphaned');
+		case 'exited':
+			return style.dim(`○ exited ${exitStatusText(service)}`);
+		case 'failed':
+			if (exitedWithoutFailure(service)) return style.dim('○ exited 0');
+			if (service.signal !== undefined && service.signal > 0)
+				return style.red(`✗ ${signalName(service.signal)}`);
+			return style.red(`✗ exit ${exitStatusText(service)}`);
+	}
 };
 
-const formatChild = (child: ServiceChild) => {
-	const ports =
-		child.ports === undefined
-			? ''
-			: ` ${Object.values(child.ports)
-					.map((port) => `:${port}`)
-					.join(' ')}`;
-	return `    ${child.name}${ports}`;
+const portsText = (child: ServiceChild) => {
+	if (child.ports === undefined) return '';
+	const ports = Object.entries(child.ports);
+	if (ports.length === 1) return ports.map((port) => `:${port[1]}`).join('');
+	return ports.map((port) => `${port[0]} :${port[1]}`).join('  ');
+};
+
+type Row =
+	| {
+			readonly kind: 'service';
+			readonly service: ServiceResponse;
+			readonly label: string;
+			readonly detailPrefix: string;
+	  }
+	| {
+			readonly kind: 'resource';
+			readonly child: ServiceChild;
+			readonly label: string;
+	  };
+
+const treeRows = (services: ReadonlyArray<ServiceResponse>) => {
+	const names = new Set(services.map((service) => service.name));
+	const dependentsOf = (parent: string | undefined) =>
+		services.filter((service) =>
+			parent === undefined
+				? service.startedBy === undefined || !names.has(service.startedBy)
+				: service.startedBy === parent,
+		);
+	const rows: Row[] = [];
+	const visit = (service: ServiceResponse, branch: string, stem: string) => {
+		const resources = service.children ?? [];
+		const dependents = dependentsOf(service.name);
+		const total = resources.length + dependents.length;
+		rows.push({
+			kind: 'service',
+			service,
+			label: branch + service.name,
+			detailPrefix: stem + (total > 0 ? '│  ' : '   '),
+		});
+		resources.forEach((child, index) => {
+			const last = index === total - 1;
+			rows.push({
+				kind: 'resource',
+				child,
+				label: `${stem}${last ? '└─ ' : '├─ '}${child.name}`,
+			});
+		});
+		dependents.forEach((dependent, index) => {
+			const last = resources.length + index === total - 1;
+			visit(
+				dependent,
+				`${stem}${last ? '└─ ' : '├─ '}`,
+				`${stem}${last ? '   ' : '│  '}`,
+			);
+		});
+	};
+	for (const root of dependentsOf(undefined)) visit(root, '', '');
+	return rows;
+};
+
+export type StatusDisplay = {
+	readonly verbose: boolean;
+	readonly color: boolean;
+	readonly columns: number | undefined;
+};
+
+const plainDisplay: StatusDisplay = {
+	verbose: false,
+	color: false,
+	columns: undefined,
+};
+
+type Cells = {
+	readonly service: string;
+	readonly status: string;
+	readonly up: string;
+	readonly mem: string;
+	readonly pid: string;
+	readonly url: string;
+};
+
+const columns: ReadonlyArray<{
+	readonly title: string;
+	readonly key: keyof Cells;
+	readonly align: 'left' | 'right';
+}> = [
+	{ title: 'SERVICE', key: 'service', align: 'left' },
+	{ title: 'STATUS', key: 'status', align: 'left' },
+	{ title: 'UP', key: 'up', align: 'right' },
+	{ title: 'MEM', key: 'mem', align: 'right' },
+	{ title: 'PID', key: 'pid', align: 'right' },
+	{ title: 'URL', key: 'url', align: 'left' },
+];
+
+const rowCells = (row: Row, style: Style, now: number): Cells => {
+	if (row.kind === 'resource')
+		return {
+			service: style.dim(row.label),
+			status: '',
+			up: '',
+			mem: '',
+			pid: '',
+			url: style.dim(portsText(row.child)),
+		};
+	const service = row.service;
+	const active = isActive(service.state);
+	return {
+		service: row.label,
+		status: statusLabel(service, style),
+		up:
+			active && service.process !== undefined
+				? uptime(service.process.startedAt, now)
+				: '',
+		mem:
+			active && service.memoryBytes !== undefined
+				? formatMemory(service.memoryBytes)
+				: '',
+		pid:
+			service.process === undefined
+				? ''
+				: style.dim(String(service.process.pid)),
+		url:
+			service.published === undefined
+				? style.dim('—')
+				: style.cyan(formatPublishedValue(service.published.value)),
+	};
+};
+
+const renderTable = (
+	run: RunResponse,
+	rows: ReadonlyArray<Row>,
+	style: Style,
+	display: StatusDisplay,
+	now: number,
+) => {
+	const cells = rows.map((row) => ({
+		row,
+		cells: rowCells(row, style, now),
+	}));
+	const widths = columns.map((column) =>
+		Math.max(
+			column.title.length,
+			...cells.map((entry) => visibleLength(entry.cells[column.key])),
+		),
+	);
+	// The last column stays unpadded so URLs never leave trailing whitespace.
+	const render = (line: Cells) =>
+		`  ${columns
+			.map((column, index) => {
+				const value = line[column.key];
+				if (index === columns.length - 1) return value;
+				const width = widths[index];
+				if (width === undefined) throw new Error('Missing column width');
+				return column.align === 'right'
+					? padStart(value, width)
+					: padEnd(value, width);
+			})
+			.join('  ')}`.trimEnd();
+	const lines = [
+		render({
+			service: style.dim('SERVICE'),
+			status: style.dim('STATUS'),
+			up: style.dim('UP'),
+			mem: style.dim('MEM'),
+			pid: style.dim('PID'),
+			url: style.dim('URL'),
+		}),
+	];
+	for (const entry of cells) {
+		lines.push(render(entry.cells));
+		if (display.verbose && entry.row.kind === 'service') {
+			const cwd = cwdWithinProject(run, entry.row.service.cwd);
+			const text = `$ ${entry.row.service.command}${cwd === '' ? '' : `   in ${cwd}`}`;
+			const indent = `  ${entry.row.detailPrefix}`;
+			lines.push(
+				style.dim(
+					indent +
+						(display.columns === undefined
+							? text
+							: truncate(text, display.columns - indent.length)),
+				),
+			);
+		}
+	}
+	return lines;
+};
+
+const formatFooter = (run: RunResponse, style: Style) => {
+	const active = run.services.filter((service) => isActive(service.state));
+	const ready = active.filter((service) => service.published !== undefined);
+	const failed = run.services.filter(
+		(service) => service.state === 'failed' && !exitedWithoutFailure(service),
+	);
+	const memory = active
+		.flatMap((service) =>
+			service.memoryBytes === undefined ? [] : [service.memoryBytes],
+		)
+		.reduce((sum, bytes) => sum + bytes, 0);
+	return style.dim(
+		[
+			`${run.services.length} services`,
+			`${ready.length} ready`,
+			`${active.length - ready.length} running`,
+			...(failed.length > 0 ? [style.red(`${failed.length} failed`)] : []),
+			`${formatMemory(memory)} total`,
+		].join(' · '),
+	);
 };
 
 export const formatStatus = (
@@ -85,6 +342,7 @@ export const formatStatus = (
 	now = Date.now(),
 	currentCwd?: string,
 	knownRuns: ReadonlyArray<RunRecord> = runs,
+	display: StatusDisplay = plainDisplay,
 ) => {
 	const visible = runs.filter(isRunActive);
 	if (visible.length === 0) {
@@ -118,7 +376,7 @@ export const formatStatus = (
 			: '';
 	const lines = visible.flatMap((run) =>
 		detailed(run)
-			? formatRun(run, now, knownRuns, location(run))
+			? formatRun(run, now, knownRuns, display)
 			: [formatRunLine(run, now, knownRuns, location(run))],
 	);
 	return visible.every(detailed)
@@ -146,18 +404,27 @@ const formatRun = (
 	run: RunResponse,
 	now: number,
 	knownRuns: ReadonlyArray<RunRecord>,
-	location: string,
-) => [
-	`${run.projectName} ${isRunActive(run) ? 'running' : 'finished'} [${shortRunId(run, knownRuns)}]${location}`,
-	`  Started: ${run.startedAt}`,
-	...(isRunActive(run) ? [`  Uptime: ${elapsed(run.startedAt, now)}`] : []),
-	...run.services.flatMap((service) => [
-		formatService(service),
-		...(service.children ?? []).map(formatChild),
-	]),
-];
+	display: StatusDisplay,
+) => {
+	const style = makeStyle(display.color);
+	const header = `${style.bold(run.projectName)}  ${style.dim(
+		[
+			shortRunId(run, knownRuns),
+			tildify(run.canonicalCwd),
+			`up ${uptime(run.startedAt, now)} (since ${clockTime(run.startedAt, now)})`,
+		].join('  ·  '),
+	)}`;
+	const lines = renderTable(run, treeRows(run.services), style, display, now);
+	return display.verbose
+		? [header, '', ...lines]
+		: [header, '', ...lines, '', `  ${formatFooter(run, style)}`];
+};
 
-export const status = (options: { project?: string; all: boolean }) =>
+export const status = (options: {
+	project?: string;
+	all: boolean;
+	verbose: boolean;
+}) =>
 	Effect.gen(function* () {
 		const location = yield* resolveDaemonLocation;
 		const fileSystem = yield* FileSystem;
@@ -196,6 +463,8 @@ export const status = (options: { project?: string; all: boolean }) =>
 			options.project === undefined
 				? runs
 				: runs.filter((run) => run.projectName === options.project);
+		const forcedColor = yield* Config.String('FORCE_COLOR').pipe(Config.option);
+		const disabledColor = yield* Config.String('NO_COLOR').pipe(Config.option);
 		const invocation = yield* captureInvocation(process.cwd());
 		yield* Effect.forEach(
 			formatStatus(
@@ -204,6 +473,15 @@ export const status = (options: { project?: string; all: boolean }) =>
 				Date.now(),
 				invocation.canonicalCwd,
 				runs,
+				{
+					verbose: options.verbose,
+					color: colorEnabled({
+						forced: Option.isSome(forcedColor),
+						disabled: Option.isSome(disabledColor),
+						isTerminal: process.stdout.isTTY === true,
+					}),
+					columns: process.stdout.columns,
+				},
 			),
 			write,
 			{

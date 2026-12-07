@@ -1297,8 +1297,8 @@ describe('daemon lifetime and failure handling', () => {
 						const runs = (yield* daemon.request(
 							list,
 						)) as ReadonlyArray<RunRecord>;
-						expect(formatStatus(runs, true).join('\n')).toContain(
-							'web: orphaned pid 98765',
+						expect(formatStatus(runs, true).join('\n')).toMatch(
+							/web\s+! orphaned\s+98765/,
 						);
 						const result = yield* Effect.exit(
 							daemon.request(start('replacement')),

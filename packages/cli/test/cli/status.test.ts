@@ -1,5 +1,7 @@
 import { describe, expect, it } from '@effect/vitest';
-import { formatService, formatStatus } from '../../src/cli/commands/status';
+import { makeAnsiStripper } from '../../src/cli/ansi';
+import { formatStatus } from '../../src/cli/commands/status';
+import type { RunResponse } from '../../src/cli/protocol';
 import type { RunRecord } from '../../src/cli/registry';
 
 const run = (
@@ -29,6 +31,13 @@ const run = (
 	],
 });
 
+const startedAt = '2026-09-12T00:00:00.000Z';
+const now = Date.parse('2026-09-12T01:00:00.000Z');
+
+/** The table's service rows, without header, footer or blank lines. */
+const statusRows = (record: RunRecord) =>
+	formatStatus([record], false, now).slice(3, -2);
+
 describe('CLI status formatting', () => {
 	it('shows checkout paths for same-named active runs', () => {
 		const local = run('first-run', 'nisi', 'running');
@@ -37,8 +46,14 @@ describe('CLI status formatting', () => {
 			canonicalCwd: '/work/nisi-other',
 		};
 		const lines = formatStatus([local, remote], true);
-		expect(lines).toContain('nisi running [first-ru] — /work/nisi');
-		expect(lines).toContain('nisi running [second-r] — /work/nisi-other');
+		expect(lines[0]).toMatch(
+			/^nisi {2}first-ru {2}· {2}\/work\/nisi {2}· {2}up /,
+		);
+		expect(lines).toContainEqual(
+			expect.stringMatching(
+				/^nisi {2}second-r {2}· {2}\/work\/nisi-other {2}· {2}up /,
+			),
+		);
 		const summary = formatStatus(
 			[local, remote],
 			false,
@@ -56,14 +71,14 @@ describe('CLI status formatting', () => {
 			'running',
 		);
 		const old = run('c585f251-b000-0000-0000-000000000000', 'other', 'exited');
-		expect(formatStatus([current, old], false)[0]).toBe(
-			'mockingbird running [c585f251-a]',
+		expect(formatStatus([current, old], false)[0]).toMatch(
+			/^mockingbird {2}c585f251-a {2}· /,
 		);
 		const all = formatStatus([current, old], true, Date.now(), undefined, [
 			current,
 			old,
 		]);
-		expect(all).toContain('mockingbird running [c585f251-a]');
+		expect(all[0]).toMatch(/^mockingbird {2}c585f251-a {2}· /);
 		expect(all).not.toContain('other [');
 		const onlyFinished = formatStatus([old], false, Date.now(), '/work/other', [
 			current,
@@ -82,7 +97,7 @@ describe('CLI status formatting', () => {
 			services: [
 				{
 					...web,
-					process: { pid: 123, processGroupId: 123, startedAt: 'birth' },
+					process: { pid: 123, processGroupId: 123, startedAt },
 					published: { value: { url: 'http://localhost:5173' }, publishedAt },
 				},
 				{
@@ -106,47 +121,48 @@ describe('CLI status formatting', () => {
 				{ ...web, name: 'db' },
 			],
 		};
-		const lines = formatStatus([visible], false);
-		expect(lines).toContain(
-			'  web: running ready pid 123 — bun run dev (cwd: /work/oagent) — http://localhost:5173',
+		const lines = formatStatus([visible], false, now);
+		expect(lines[3]).toBe(
+			'  web      ● ready    1h 0m       123  http://localhost:5173',
 		);
-		expect(lines).toContain(
-			'  api: running ready — bun run dev (cwd: /work/oagent) — app=http://localhost:5173, api=http://localhost:3000',
+		expect(lines[4]).toBe(
+			'  api      ● ready                     app=http://localhost:5173, api=http://localhost:3000',
 		);
-		expect(lines.find((line) => line.includes('worker:'))).toMatch(
-			/running ready.* — \{"detail":"x+…$/,
-		);
-		expect(lines).toContain('  db: running — bun run dev (cwd: /work/oagent)');
+		expect(lines[5]).toMatch(/^ {2}worker\s+● ready\s+\{"detail":"x+…$/);
+		expect(lines[6]).toBe('  db       ● running                   —');
 	});
 	it('omits exited runs and an empty elsewhere group', () => {
 		const current = run('current', 'devsess', 'running');
 		const exited = run('exited', 'old-project', 'exited');
 
-		expect(
-			formatStatus(
-				[current, exited],
-				false,
-				Date.parse('2026-09-12T01:00:00.000Z'),
-			),
-		).toEqual([
-			'devsess running [current]',
-			'  Started: 2026-09-12T00:00:00.000Z',
-			'  Uptime: 1h 0m',
-			'  web: running — bun run dev (cwd: /work/devsess)',
+		const lines = formatStatus([current, exited], false, now);
+		expect(lines[0]).toMatch(
+			/^devsess {2}current {2}· {2}\/work\/devsess {2}· {2}up 1h 0m \(since .+\)$/,
+		);
+		expect(lines.slice(1)).toEqual([
+			'',
+			'  SERVICE  STATUS     UP  MEM  PID  URL',
+			'  web      ● running                —',
+			'',
+			'  1 services · 0 ready · 1 running · 0 B total',
 		]);
+	});
+
+	it('prefixes the start time with its date when the run did not start today', () => {
+		const current = run('current', 'devsess', 'running');
+		const next = Date.parse('2026-09-14T00:00:00.000Z');
+		expect(formatStatus([current], false, next)[0]).toMatch(
+			/up 2d 0h \(since \w+\.? \d+ .+\)$/,
+		);
 	});
 
 	it('shows active runs across projects', () => {
 		const current = run('current', 'devsess', 'running');
 		const elsewhere = run('elsewhere', 'other-project', 'orphaned');
 
-		expect(
-			formatStatus(
-				[current, elsewhere],
-				false,
-				Date.parse('2026-09-12T01:00:00.000Z'),
-			),
-		).toContain('other-project running [elsewher]');
+		expect(formatStatus([current, elsewhere], false, now)).toContainEqual(
+			expect.stringMatching(/^other-project {2}elsewher {2}· /),
+		);
 	});
 
 	it('keeps the last-run summary in --all mode when nothing is active', () => {
@@ -208,60 +224,176 @@ describe('CLI status formatting', () => {
 		).toContain('Last run: oagent [local]');
 		const web = local.services[0];
 		if (web === undefined) return expect.fail('Missing service fixture');
-		expect(formatService(web)).toBe(
-			'  web: exited exit 0 — bun dev (cwd: /work/oagent)',
-		);
-		const signaled = { ...local, services: [{ ...web, signal: 15 }] };
-		const signaledService = signaled.services[0];
-		if (signaledService === undefined)
-			return expect.fail('Missing signaled service fixture');
-		expect(formatService(signaledService)).toBe(
-			'  web: failed exit 143 (signal 15) — bun dev (cwd: /work/oagent)',
+		const live = (service: RunRecord['services'][number]) => ({
+			...run('live', 'oagent', 'running'),
+			services: [service, { ...web, name: 'db', state: 'running' as const }],
+		});
+		const firstRow = (record: RunRecord) => statusRows(record).slice(0, 1);
+		expect(firstRow(live({ ...web, state: 'failed' }))).toEqual([
+			'  web      ○ exited 0                —',
+		]);
+		expect(firstRow(live({ ...web, state: 'failed', exitCode: 7 }))).toEqual([
+			'  web      ✗ exit 7                 —',
+		]);
+		expect(
+			firstRow(live({ ...web, state: 'failed', exitCode: 143, signal: 15 })),
+		).toEqual(['  web      ✗ SIGTERM                —']);
+		expect(firstRow(live({ ...web, state: 'failed', signal: 9 }))).toEqual([
+			'  web      ✗ SIGKILL                —',
+		]);
+	});
+
+	it('renders unknown exit status explicitly', () => {
+		const web = run('r', 'oagent', 'running').services[0];
+		if (web === undefined) return expect.fail('Missing service fixture');
+		const current = {
+			...run('live', 'oagent', 'running'),
+			services: [
+				{ ...web, state: 'exited' as const, exitStatus: 'unknown' as const },
+				{ ...web, name: 'db', state: 'running' as const },
+			],
+		};
+		expect(statusRows(current)[0]).toContain('○ exited unknown');
+	});
+
+	it('builds a tree from startedBy with resources before dependent services', () => {
+		const base = run('tree-run', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const process = (pid: number) => ({
+			pid,
+			processGroupId: pid,
+			startedAt,
+		});
+		const publishedAt = '2026-09-12T00:00:30.000Z';
+		const tree: RunResponse = {
+			...run('tree-run', 'oagent', 'running'),
+			services: [
+				{
+					...base,
+					name: 'web',
+					process: process(101),
+					memoryBytes: 250 * 1024 ** 2,
+					published: { value: { url: 'http://localhost:3000' }, publishedAt },
+					children: [{ name: 'postgres', ports: { db: 5432 } }],
+				},
+				{
+					...base,
+					name: 'api',
+					startedBy: 'web',
+					process: process(102),
+					memoryBytes: 90 * 1024 ** 2,
+					children: [{ name: 'redis', ports: { cache: 6379, queue: 6380 } }],
+				},
+				{
+					...base,
+					name: 'auth',
+					startedBy: 'api',
+					process: process(103),
+					memoryBytes: 512 * 1024,
+				},
+				{ ...base, name: 'orphan-dep', startedBy: 'gone' },
+			],
+		};
+		expect(statusRows(tree)).toEqual([
+			'  web          ● ready    1h 0m   250 MB  101  http://localhost:3000',
+			'  ├─ postgres                                  :5432',
+			'  └─ api       ● running  1h 0m  90.0 MB  102  —',
+			'     ├─ redis                                  cache :6379  queue :6380',
+			'     └─ auth   ● running  1h 0m   512 KB  103  —',
+			'  orphan-dep   ● running                       —',
+		]);
+		expect(formatStatus([tree], false, now).at(-1)).toBe(
+			'  4 services · 1 ready · 3 running · 341 MB total',
 		);
 	});
 
-	it('labels on-demand services with the service that started them', () => {
-		const record = run('demand-run', 'oagent', 'running');
-		const web = record.services[0];
-		if (web === undefined) return expect.fail('Missing service fixture');
-		const engine = { ...web, name: 'engine', startedBy: 'web' };
-		expect(formatService(engine)).toBe(
-			'  engine (started by web): running — bun run dev (cwd: /work/oagent)',
-		);
-		expect(formatService(web)).toBe(
-			'  web: running — bun run dev (cwd: /work/oagent)',
-		);
-		expect(
-			formatStatus([{ ...record, services: [web, engine] }], true),
-		).toContain(
-			'  engine (started by web): running — bun run dev (cwd: /work/oagent)',
-		);
+	it('marks a running service that awaits publication as waiting', () => {
+		const base = run('wait-run', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const waiting = {
+			...run('wait-run', 'oagent', 'running'),
+			services: [{ ...base, awaitPublish: true }],
+		};
+		expect(statusRows(waiting)).toEqual([
+			'  web      ◐ waiting                —',
+		]);
+	});
+
+	it('adds the command and project-relative cwd under each service with --verbose', () => {
+		const base = run('verbose-run', 'oagent', 'running').services[0];
+		if (base === undefined) return expect.fail('Missing service fixture');
+		const verbose: RunRecord = {
+			...run('verbose-run', 'oagent', 'running'),
+			services: [
+				{ ...base, name: 'web', cwd: '/work/oagent/apps/web' },
+				{
+					...base,
+					name: 'api',
+					cwd: '/work/oagent',
+					command: 'bun run dev --local web',
+					startedBy: 'web',
+				},
+				{ ...base, name: 'tool', cwd: '/elsewhere/tool' },
+			],
+		};
+		const lines = formatStatus([verbose], false, now, undefined, undefined, {
+			verbose: true,
+			color: false,
+			columns: undefined,
+		});
+		expect(lines.slice(3)).toEqual([
+			'  web      ● running                —',
+			'  │  $ bun run dev   in apps/web',
+			'  └─ api   ● running                —',
+			'        $ bun run dev --local web',
+			'  tool     ● running                —',
+			'     $ bun run dev   in /elsewhere/tool',
+		]);
+		const narrow = formatStatus([verbose], false, now, undefined, undefined, {
+			verbose: true,
+			color: false,
+			columns: 20,
+		});
+		expect(narrow[4]).toBe('  │  $ bun run dev …');
+		expect(narrow[4]).toHaveLength(20);
+	});
+
+	it('colors statuses only when color is enabled', () => {
+		const current = run('color-run', 'oagent', 'running');
+		const plain = formatStatus([current], false, now).join('\n');
+		const colored = formatStatus([current], false, now, undefined, undefined, {
+			verbose: false,
+			color: true,
+			columns: undefined,
+		}).join('\n');
+		expect(plain).not.toContain('\x1b[');
+		expect(colored).toContain('\x1b[32m● running\x1b[0m');
+		expect(makeAnsiStripper()(colored)).toBe(plain);
 	});
 
 	it('details the current project and summarizes other running projects', () => {
 		const local = run('local-run', 'oagent', 'running');
 		const other = run('other-run', 'mockingbird', 'running');
-		const now = Date.parse('2026-09-12T00:05:00.000Z');
-		expect(formatStatus([local, other], false, now, '/work/oagent')).toEqual([
-			'oagent running [local-ru]',
-			'  Started: 2026-09-12T00:00:00.000Z',
-			'  Uptime: 5m 0s',
-			'  web: running — bun run dev (cwd: /work/oagent)',
-			'mockingbird running [other-ru] — up 5m 0s, 1 service',
+		const lines = formatStatus([local, other], false, now, '/work/oagent');
+		expect(lines[0]).toMatch(/^oagent {2}local-ru {2}· /);
+		expect(lines.slice(-2)).toEqual([
+			'mockingbird running [other-ru] — up 1h 0m, 1 service',
 			'Other projects are summarized. See `devsess status -a` for details.',
 		]);
-		expect(formatStatus([local, other], true, now, '/work/oagent')).toContain(
-			'  web: running — bun run dev (cwd: /work/mockingbird)',
-		);
-		const finished = run('finished-run', 'finished-project', 'exited');
+		expect(
+			formatStatus([local, other], true, now, '/work/oagent').filter((line) =>
+				line.startsWith('mockingbird'),
+			),
+		).toEqual([expect.stringMatching(/^mockingbird {2}other-ru {2}· /)]);
+		const finished = run('finished-project-run', 'finished-project', 'exited');
 		const allActive = formatStatus(
 			[local, other, finished],
 			true,
 			now,
 			'/work/oagent',
-		);
-		expect(allActive).toContain('oagent running [local-ru]');
-		expect(allActive).toContain('mockingbird running [other-ru]');
+		).join('\n');
+		expect(allActive).toContain('oagent  local-ru');
+		expect(allActive).toContain('mockingbird  other-ru');
 		expect(allActive).not.toContain('finished-project');
 		expect(allActive).not.toContain('Other projects are summarized');
 	});
@@ -276,7 +408,7 @@ describe('CLI status formatting', () => {
 					command: 'bun run dev',
 					cwd: '/work/oagent',
 					state: 'running',
-					process: { pid: 123, processGroupId: 123, startedAt: 'birth' },
+					process: { pid: 123, processGroupId: 123, startedAt },
 				},
 				{
 					name: 'worker',
@@ -287,12 +419,9 @@ describe('CLI status formatting', () => {
 				},
 			],
 		};
-		const lines = formatStatus([visible], false);
-		expect(lines).toContain(
-			'  web: running pid 123 — bun run dev (cwd: /work/oagent)',
-		);
-		expect(lines).toContain(
-			'  worker: exited exit 7 — bun worker (cwd: /work/oagent)',
-		);
+		expect(statusRows(visible)).toEqual([
+			'  web      ● running   1h 0m       123  —',
+			'  worker   ○ exited 7                   —',
+		]);
 	});
 });

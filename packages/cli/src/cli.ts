@@ -157,8 +157,18 @@ const statusCommand = Command.make(
 			Flag.withAlias('a'),
 			Flag.withDescription('Show all active runs in full detail.'),
 		),
+		verbose: Flag.Boolean('verbose').pipe(
+			Flag.withDefault(false),
+			Flag.withAlias('v'),
+			Flag.withDescription('Show each service command and working directory.'),
+		),
 	},
-	(input) => status({ project: value(input.project), all: input.all }),
+	(input) =>
+		status({
+			project: value(input.project),
+			all: input.all,
+			verbose: input.verbose,
+		}),
 ).pipe(Command.withDescription('Show active runs and recent service status.'));
 const listCommand = Command.make(
 	'list',
