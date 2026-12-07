@@ -35,6 +35,8 @@ export const readyMessage = <A>(output: Schema.Codec<A, unknown>) =>
 		Schema.Struct({
 			output,
 			ports: Schema.Record(Schema.String, Schema.Number),
+			// Optional: a host started by an older devsess version does not send it.
+			pid: Schema.optionalKey(Schema.Int),
 		}),
 	);
 

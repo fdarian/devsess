@@ -4,6 +4,7 @@ import { readDaemonIdentity, sendDaemonRequest } from './daemon-client';
 export const reportDaemonService = (
 	name: string,
 	ports: Readonly<Record<string, number>>,
+	pid?: number,
 ) =>
 	Effect.gen(function* () {
 		const identity = yield* readDaemonIdentity;
@@ -26,6 +27,7 @@ export const reportDaemonService = (
 			send('reportService', {
 				...params,
 				...(Object.keys(ports).length === 0 ? {} : { ports }),
+				...(pid === undefined ? {} : { pid }),
 			}),
 			() => send('retractService', params),
 		);

@@ -243,17 +243,23 @@ export const makeMemorySampler = (
 	});
 };
 
-export const serviceMemoryBytes = (
+/** Every process that belongs to the identity: itself, its process group, and its ppid descendants. */
+export const identityPids = (
 	tree: ReadonlyArray<TreeProcess>,
 	identity: ProcessIdentity,
-) => {
-	const pids = new Set([
+): ReadonlySet<number> =>
+	new Set([
 		identity.pid,
 		...tree
 			.filter((process) => process.processGroupId === identity.processGroupId)
 			.map((process) => process.pid),
 		...descendantProcesses(tree, identity).map((process) => process.pid),
 	]);
+
+export const sumMemoryBytes = (
+	tree: ReadonlyArray<TreeProcess>,
+	pids: ReadonlySet<number>,
+) => {
 	const members = new Map(
 		tree
 			.filter((process) => pids.has(process.pid))
@@ -271,6 +277,38 @@ export const serviceMemoryBytes = (
 		total += member.memoryBytes;
 	}
 	return Number.isSafeInteger(total) ? total : undefined;
+};
+
+export const serviceMemoryBytes = (
+	tree: ReadonlyArray<TreeProcess>,
+	identity: ProcessIdentity,
+) => sumMemoryBytes(tree, identityPids(tree, identity));
+
+/**
+ * Splits a service's memory from the children that run in their own process.
+ * A child pid inside the service's own process group, or the service pid itself,
+ * is an in-process child with no separate footprint, so it is ignored.
+ */
+export const serviceFootprint = (
+	tree: ReadonlyArray<TreeProcess>,
+	identity: ProcessIdentity,
+	childPids: ReadonlyArray<number | undefined>,
+) => {
+	const own = new Set(identityPids(tree, identity));
+	const children = new Map<number, number | undefined>();
+	for (const pid of childPids) {
+		if (pid === undefined || pid === identity.pid || children.has(pid))
+			continue;
+		const entry = tree.find((process) => process.pid === pid);
+		if (entry === undefined) continue;
+		if (entry.processGroupId === identity.processGroupId) continue;
+		const pids = identityPids(tree, entry);
+		const memoryBytes = sumMemoryBytes(tree, pids);
+		children.set(pid, memoryBytes);
+		if (memoryBytes !== undefined)
+			for (const member of pids) own.delete(member);
+	}
+	return { memoryBytes: sumMemoryBytes(tree, own), children };
 };
 
 const sameTreeProcess = (left: TreeProcess, right: TreeProcess) =>

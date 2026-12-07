@@ -8,7 +8,7 @@ import { DaemonError, errorMessage } from './daemon-errors';
 import { type ServiceExit, serviceExitCode } from './exit-status';
 import type { LogAddress } from './logs';
 import type { OutputWorker } from './output-worker';
-import { makeMemorySampler, serviceMemoryBytes } from './processes';
+import { makeMemorySampler, serviceFootprint } from './processes';
 import { type DaemonRequest, decodeRequest, decodeRequestId } from './protocol';
 import { resizePty, writePty } from './pty';
 import {
@@ -149,16 +149,31 @@ export const makeRequestDispatcher = (options: {
 					const live = options.terminals.get(
 						serviceKey({ runId: run.runId, serviceName: service.name }),
 					);
-					const children =
-						live !== undefined &&
-						live.exit === undefined &&
-						live.children.length > 0
-							? { children: [...live.children] }
-							: {};
-					const memoryBytes =
+					const liveChildren =
+						live !== undefined && live.exit === undefined ? live.children : [];
+					const footprint =
 						tree === undefined
 							? undefined
-							: serviceMemoryBytes(tree, service.process);
+							: serviceFootprint(
+									tree,
+									service.process,
+									liveChildren.map((child) => child.pid),
+								);
+					const children =
+						liveChildren.length === 0
+							? {}
+							: {
+									children: liveChildren.map((child) => {
+										const memoryBytes =
+											child.pid === undefined
+												? undefined
+												: footprint?.children.get(child.pid);
+										return memoryBytes === undefined
+											? child
+											: { ...child, memoryBytes };
+									}),
+								};
+					const memoryBytes = footprint?.memoryBytes;
 					return memoryBytes === undefined
 						? { ...service, ...children }
 						: { ...service, ...children, memoryBytes };
@@ -266,6 +281,9 @@ export const makeRequestDispatcher = (options: {
 						...(incoming.params.ports === undefined
 							? {}
 							: { ports: incoming.params.ports }),
+						...(incoming.params.pid === undefined
+							? {}
+							: { pid: incoming.params.pid }),
 					};
 					const index = children.findIndex(
 						(value) => value.name === child.name,
