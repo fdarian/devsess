@@ -3,6 +3,7 @@ import { makeAnsiStripper } from '../../src/cli/ansi';
 import { formatStatus } from '../../src/cli/commands/status';
 import type { RunResponse } from '../../src/cli/protocol';
 import type { RunRecord } from '../../src/cli/registry';
+import { colorEnabled } from '../../src/cli/style';
 
 const run = (
 	runId: string,
@@ -144,7 +145,7 @@ describe('CLI status formatting', () => {
 			'  SERVICE  STATUS     UP  MEM  PID  URL',
 			'  web      ● running                —',
 			'',
-			'  1 services · 0 ready · 1 running · 0 B total',
+			'  1 service · 0 ready · 1 running · 0 B total',
 		]);
 	});
 
@@ -341,7 +342,7 @@ describe('CLI status formatting', () => {
 			color: false,
 			columns: undefined,
 		});
-		expect(lines.slice(3)).toEqual([
+		expect(lines.slice(3, -2)).toEqual([
 			'  web      ● running                —',
 			'  │  $ bun run dev   in apps/web',
 			'  └─ api   ● running                —',
@@ -349,6 +350,7 @@ describe('CLI status formatting', () => {
 			'  tool     ● running                —',
 			'     $ bun run dev   in /elsewhere/tool',
 		]);
+		expect(lines.at(-1)).toBe('  3 services · 0 ready · 3 running · 0 B total');
 		const narrow = formatStatus([verbose], false, now, undefined, undefined, {
 			verbose: true,
 			color: false,
@@ -356,6 +358,22 @@ describe('CLI status formatting', () => {
 		});
 		expect(narrow[4]).toBe('  │  $ bun run dev …');
 		expect(narrow[4]).toHaveLength(20);
+	});
+
+	it('resolves color from the terminal, NO_COLOR and FORCE_COLOR', () => {
+		const resolve = (
+			forceColor: string | undefined,
+			noColor: string | undefined,
+			isTerminal: boolean,
+		) => colorEnabled({ forceColor, noColor, isTerminal });
+		expect(resolve(undefined, undefined, true)).toBe(true);
+		expect(resolve(undefined, undefined, false)).toBe(false);
+		expect(resolve(undefined, '1', true)).toBe(false);
+		expect(resolve('1', undefined, false)).toBe(true);
+		expect(resolve('', undefined, false)).toBe(true);
+		expect(resolve('0', undefined, true)).toBe(false);
+		expect(resolve('false', undefined, true)).toBe(false);
+		expect(resolve('0', '1', true)).toBe(false);
 	});
 
 	it('colors statuses only when color is enabled', () => {

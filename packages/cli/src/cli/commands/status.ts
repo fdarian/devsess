@@ -327,7 +327,7 @@ const formatFooter = (run: RunResponse, style: Style) => {
 		.reduce((sum, bytes) => sum + bytes, 0);
 	return style.dim(
 		[
-			`${run.services.length} services`,
+			`${run.services.length} ${run.services.length === 1 ? 'service' : 'services'}`,
 			`${ready.length} ready`,
 			`${active.length - ready.length} running`,
 			...(failed.length > 0 ? [style.red(`${failed.length} failed`)] : []),
@@ -415,9 +415,7 @@ const formatRun = (
 		].join('  ·  '),
 	)}`;
 	const lines = renderTable(run, treeRows(run.services), style, display, now);
-	return display.verbose
-		? [header, '', ...lines]
-		: [header, '', ...lines, '', `  ${formatFooter(run, style)}`];
+	return [header, '', ...lines, '', `  ${formatFooter(run, style)}`];
 };
 
 export const status = (options: {
@@ -476,8 +474,8 @@ export const status = (options: {
 				{
 					verbose: options.verbose,
 					color: colorEnabled({
-						forced: Option.isSome(forcedColor),
-						disabled: Option.isSome(disabledColor),
+						forceColor: Option.getOrUndefined(forcedColor),
+						noColor: Option.getOrUndefined(disabledColor),
 						isTerminal: process.stdout.isTTY === true,
 					}),
 					columns: process.stdout.columns,

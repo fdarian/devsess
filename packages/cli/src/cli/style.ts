@@ -1,10 +1,15 @@
 import { makeAnsiStripper } from './ansi';
 
 export const colorEnabled = (options: {
-	readonly forced: boolean;
-	readonly disabled: boolean;
+	readonly forceColor: string | undefined;
+	readonly noColor: string | undefined;
 	readonly isTerminal: boolean;
-}) => options.forced || (options.isTerminal && !options.disabled);
+}) => {
+	if (options.forceColor === '0' || options.forceColor === 'false')
+		return false;
+	if (options.forceColor !== undefined) return true;
+	return options.isTerminal && options.noColor === undefined;
+};
 
 const sgr = (enabled: boolean, code: string) => (text: string) =>
 	enabled ? `\x1b[${code}m${text}\x1b[0m` : text;
