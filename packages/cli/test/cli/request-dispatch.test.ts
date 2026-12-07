@@ -48,6 +48,7 @@ const dispatcher = (runs: ReadonlyArray<RunRecord>) =>
 			groupGone: () => Effect.succeed(true),
 		};
 		const value = makeRequestDispatcher({
+			processes: {} as never,
 			registry: {
 				prune: Effect.void,
 				list: Effect.succeed(runs),

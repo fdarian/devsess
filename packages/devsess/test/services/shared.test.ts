@@ -272,13 +272,12 @@ describe('shared ready message pid', () => {
 		);
 		expect(decoded).not.toHaveProperty('pid');
 	});
-	it('treats an unusable pid as absent and keeps the ports', () => {
-		for (const pid of [1, 0, -5, 1.5, 'abc', null]) {
-			const decoded = Schema.decodeUnknownSync(message)(
-				JSON.stringify({ output: 'x', ports: { sql: 5432 }, pid }),
-			);
-			expect(decoded).toEqual({ output: 'x', ports: { sql: 5432 } });
-			expect(decoded).not.toHaveProperty('pid');
-		}
+	it('rejects a ready line whose pid is present but unusable', () => {
+		for (const pid of [1, 0, -5, 1.5, 'abc', null])
+			expect(() =>
+				Schema.decodeUnknownSync(message)(
+					JSON.stringify({ output: 'x', ports: { sql: 5432 }, pid }),
+				),
+			).toThrow();
 	});
 });

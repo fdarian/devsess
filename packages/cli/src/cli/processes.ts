@@ -331,13 +331,16 @@ export const measureSeparateProcesses = (
 		const measured = remaining.flatMap((leader) => {
 			const pids = new Set(full.get(leader.pid));
 			// The ancestry check keeps two trees that contain each other from cancelling out.
-			for (const [nestedPid, nested] of full)
+			for (const entry of full) {
+				const nestedPid = entry[0];
+				const nested = entry[1];
 				if (
 					nestedPid !== leader.pid &&
 					pids.has(nestedPid) &&
 					!nested.has(leader.pid)
 				)
 					for (const member of nested) pids.delete(member);
+			}
 			const memoryBytes = sumMemoryBytes(tree, pids);
 			return memoryBytes === undefined
 				? []

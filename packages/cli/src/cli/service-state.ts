@@ -22,7 +22,7 @@ import {
 import { TERMINATION_TERM_SIGNAL } from './termination';
 
 export type LiveChild = ServiceChild & {
-	/** Start time of the process first measured under `pid`; a later mismatch means the pid was reused. */
+	/** Start time of the process that held `pid` when it was reported; a mismatch later means the pid was reused. */
 	startedAt?: string;
 };
 

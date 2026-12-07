@@ -303,6 +303,7 @@ describe('subscription setup races', () => {
 					});
 					const dispatcher = makeRequestDispatcher({
 						registry,
+						processes: {} as never,
 						terminals: new Map(),
 						environments: new Map(),
 						sockets,
