@@ -8,8 +8,20 @@ import { DaemonError, errorMessage } from './daemon-errors';
 import { type ServiceExit, serviceExitCode } from './exit-status';
 import type { LogAddress } from './logs';
 import type { OutputWorker } from './output-worker';
-import { makeMemorySampler, serviceFootprint } from './processes';
-import { type DaemonRequest, decodeRequest, decodeRequestId } from './protocol';
+import {
+	makeMemorySampler,
+	measureSeparateProcesses,
+	type SeparateProcess,
+	separateProcessLeader,
+	serviceMemoryBytes,
+	type TreeProcess,
+} from './processes';
+import {
+	type DaemonRequest,
+	decodeRequest,
+	decodeRequestId,
+	type ServiceChildResponse,
+} from './protocol';
 import { resizePty, writePty } from './pty';
 import {
 	bestEffortPrune,
@@ -23,6 +35,7 @@ import type { RunStop } from './run-stop';
 import {
 	aggregateState,
 	completedExit,
+	type LiveChild,
 	type LiveService,
 	type ServiceStateApi,
 	serviceKey,
@@ -141,45 +154,86 @@ export const makeRequestDispatcher = (options: {
 			)
 				return runs;
 			const tree = yield* memorySample;
-			return runs.map((run) => ({
-				...run,
-				services: run.services.map((service) => {
-					if (!isActive(service.state) || service.process === undefined)
-						return service;
-					const live = options.terminals.get(
-						serviceKey({ runId: run.runId, serviceName: service.name }),
-					);
-					const liveChildren =
-						live !== undefined && live.exit === undefined ? live.children : [];
-					const footprint =
-						tree === undefined
-							? undefined
-							: serviceFootprint(
-									tree,
-									service.process,
-									liveChildren.map((child) => child.pid),
-								);
-					const children =
-						liveChildren.length === 0
-							? {}
-							: {
-									children: liveChildren.map((child) => {
-										const memoryBytes =
-											child.pid === undefined
-												? undefined
-												: footprint?.children.get(child.pid);
-										return memoryBytes === undefined
-											? child
-											: { ...child, memoryBytes };
-									}),
-								};
-					const memoryBytes = footprint?.memoryBytes;
-					return memoryBytes === undefined
-						? { ...service, ...children }
-						: { ...service, ...children, memoryBytes };
-				}),
-			}));
+			return runs.map((run) => withRunTelemetry(run, tree));
 		});
+	const withRunTelemetry = (
+		run: RunRecord,
+		tree: ReadonlyArray<TreeProcess> | undefined,
+	) => {
+		const active = run.services.flatMap((service) => {
+			if (!isActive(service.state) || service.process === undefined) return [];
+			const live = options.terminals.get(
+				serviceKey({ runId: run.runId, serviceName: service.name }),
+			);
+			return [
+				{
+					service,
+					process: service.process,
+					children:
+						live !== undefined && live.exit === undefined ? live.children : [],
+				},
+			];
+		});
+		const servicePids = new Set(active.map((entry) => entry.process.pid));
+		// A host belongs to whichever service's tree launched it, not necessarily the one that reported it.
+		const verified = new Set<LiveChild>();
+		const leaders = new Map<number, TreeProcess>();
+		if (tree !== undefined)
+			for (const child of active.flatMap((entry) => entry.children)) {
+				if (child.pid === undefined || servicePids.has(child.pid)) continue;
+				const leader = separateProcessLeader(tree, child.pid);
+				if (leader === undefined) continue;
+				child.startedAt ??= leader.startedAt;
+				if (child.startedAt !== leader.startedAt) continue;
+				verified.add(child);
+				leaders.set(leader.pid, leader);
+			}
+		const measured =
+			tree === undefined
+				? new Map<number, SeparateProcess>()
+				: measureSeparateProcesses(tree, [...leaders.values()]);
+		const excluded = new Set(
+			[...measured.values()].flatMap((process) => [...process.pids]),
+		);
+		return {
+			...run,
+			services: run.services.map((service) => {
+				const entry = active.find((candidate) => candidate.service === service);
+				if (entry === undefined) return service;
+				const children =
+					entry.children.length === 0
+						? {}
+						: {
+								children: entry.children.map((child): ServiceChildResponse => {
+									const own = {
+										name: child.name,
+										...(child.ports === undefined
+											? {}
+											: { ports: child.ports }),
+									};
+									const separate =
+										child.pid === undefined || !verified.has(child)
+											? undefined
+											: measured.get(child.pid);
+									return separate === undefined || child.pid === undefined
+										? own
+										: {
+												...own,
+												pid: child.pid,
+												memoryBytes: separate.memoryBytes,
+											};
+								}),
+							};
+				const memoryBytes =
+					tree === undefined
+						? undefined
+						: serviceMemoryBytes(tree, entry.process, excluded);
+				return memoryBytes === undefined
+					? { ...service, ...children }
+					: { ...service, ...children, memoryBytes };
+			}),
+		};
+	};
 	const forgetFinished = (runId: string) =>
 		options.registry.get(runId).pipe(
 			Effect.tap((run) =>

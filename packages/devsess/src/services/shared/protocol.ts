@@ -30,13 +30,18 @@ export const hostArguments = Schema.fromJsonString(
 	}),
 );
 type HostArguments = typeof hostArguments.Type;
+// Matches the daemon's ProcessId, which rejects anything else in a report.
+const hostPid = Schema.Int.check(Schema.makeFilter((value) => value > 1)).pipe(
+	Schema.catchDecoding(() => Effect.succeedNone),
+);
 export const readyMessage = <A>(output: Schema.Codec<A, unknown>) =>
 	Schema.fromJsonString(
 		Schema.Struct({
 			output,
 			ports: Schema.Record(Schema.String, Schema.Number),
 			// Optional: a host started by an older devsess version does not send it.
-			pid: Schema.optionalKey(Schema.Int),
+			// An unusable pid is dropped rather than failing the whole ready line.
+			pid: Schema.optionalKey(hostPid),
 		}),
 	);
 

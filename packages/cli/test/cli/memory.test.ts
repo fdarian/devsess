@@ -11,9 +11,10 @@ import {
 import { formatStatus } from '../../src/cli/commands/status';
 import {
 	makeMemorySampler,
+	measureSeparateProcesses,
 	ProcessError,
 	parseProcessTree,
-	serviceFootprint,
+	separateProcessLeader,
 	serviceMemoryBytes,
 } from '../../src/cli/processes';
 import type { ServiceResponse } from '../../src/cli/protocol';
@@ -61,125 +62,338 @@ const run: RunRecord = {
 	],
 };
 
-describe('service footprint', () => {
+const lstart = (second: number) =>
+	`Tue Sep 22 00:00:${String(second).padStart(2, '0')} 2026`;
+const processLine = (
+	pid: number,
+	parentPid: number,
+	group: number,
+	kilobytes: number,
+	second = 0,
+) => `${pid} ${parentPid} ${group} S ${lstart(second)} ${kilobytes}`;
+const KB = 1024;
+
+describe('separate-process children', () => {
 	// web 100 (group 100) spawned host 300 in its own group, which has a worker 301.
 	const hosted = parseProcessTree(
 		[
-			'100 1 100 S Tue Sep 22 00:00:00 2026 1024',
-			'101 100 100 S Tue Sep 22 00:00:00 2026 2048',
-			'300 100 300 S Tue Sep 22 00:00:00 2026 4096',
-			'301 300 301 S Tue Sep 22 00:00:00 2026 8192',
-			'400 1 400 S Tue Sep 22 00:00:00 2026 16384',
+			processLine(100, 1, 100, 1024),
+			processLine(101, 100, 100, 2048),
+			processLine(300, 100, 300, 4096),
+			processLine(301, 300, 301, 8192),
+			processLine(400, 1, 400, 16384),
 		].join('\n'),
 	);
-	it('counts a separate-process child once for itself and not for its parent', () => {
-		expect(serviceMemoryBytes(hosted, identity)).toBe(15360 * 1024);
-		const footprint = serviceFootprint(hosted, identity, [300]);
-		expect(footprint.memoryBytes).toBe(3072 * 1024);
-		expect(footprint.children.get(300)).toBe(12288 * 1024);
+	const measure = (processes: typeof hosted, pids: ReadonlyArray<number>) =>
+		measureSeparateProcesses(
+			processes,
+			pids.flatMap((pid) => {
+				const leader = separateProcessLeader(processes, pid);
+				return leader === undefined ? [] : [leader];
+			}),
+		);
+
+	it('counts a child once for itself and not for its parent', () => {
+		expect(serviceMemoryBytes(hosted, identity)).toBe(15360 * KB);
+		const measured = measure(hosted, [300]);
+		expect(measured.get(300)?.memoryBytes).toBe(12288 * KB);
+		expect(serviceMemoryBytes(hosted, identity, measured.get(300)?.pids)).toBe(
+			3072 * KB,
+		);
 	});
-	it('ignores a child pid inside the service group, the service pid, and unknown pids', () => {
-		const footprint = serviceFootprint(hosted, identity, [
-			101,
-			100,
-			999,
-			undefined,
+
+	it('only accepts a process group leader as a separate process', () => {
+		expect(separateProcessLeader(hosted, 300)?.pid).toBe(300);
+		expect(separateProcessLeader(hosted, 101)).toBeUndefined();
+		expect(separateProcessLeader(hosted, 301)?.pid).toBe(301);
+		expect(separateProcessLeader(hosted, 999)).toBeUndefined();
+		const reused = parseProcessTree(
+			[processLine(100, 1, 100, 1024), processLine(300, 100, 100, 4096)].join(
+				'\n',
+			),
+		);
+		expect(separateProcessLeader(reused, 300)).toBeUndefined();
+	});
+
+	it('leaves an unmeasurable child inside its parent', () => {
+		const unmeasured = hosted.map((process) =>
+			process.pid === 301 ? { ...process, memoryBytes: undefined } : process,
+		);
+		expect(measure(unmeasured, [300]).size).toBe(0);
+		expect(serviceMemoryBytes(unmeasured, identity)).toBeUndefined();
+	});
+
+	it('makes nested children disjoint so their sums add up to the whole', () => {
+		// hatchet 300 launched postgres 500 (own group), which has worker 501.
+		const nested = parseProcessTree(
+			[
+				processLine(100, 1, 100, 1024),
+				processLine(300, 100, 300, 4096),
+				processLine(301, 300, 300, 2048),
+				processLine(500, 300, 500, 8192),
+				processLine(501, 500, 500, 16384),
+			].join('\n'),
+		);
+		const measured = measure(nested, [300, 500]);
+		expect(measured.get(300)?.memoryBytes).toBe(6144 * KB);
+		expect(measured.get(500)?.memoryBytes).toBe(24576 * KB);
+		const excluded = new Set([
+			...(measured.get(300)?.pids ?? []),
+			...(measured.get(500)?.pids ?? []),
 		]);
-		expect(footprint.memoryBytes).toBe(15360 * 1024);
-		expect(footprint.children.size).toBe(0);
+		expect(serviceMemoryBytes(nested, identity, excluded)).toBe(1024 * KB);
+		expect(
+			(measured.get(300)?.memoryBytes ?? 0) +
+				(measured.get(500)?.memoryBytes ?? 0) +
+				1024 * KB,
+		).toBe(serviceMemoryBytes(nested, identity));
 	});
+});
+
+describe('child memory in listRuns and getRun', () => {
+	const serviceProcess = (pid: number) => ({
+		pid,
+		processGroupId: pid,
+		startedAt: 'birth',
+	});
+	const setup = (
+		initial: ReadonlyArray<ReturnType<typeof parseProcessTree>[number]>,
+		serviceNames: ReadonlyArray<string>,
+	) =>
+		Effect.gen(function* () {
+			const root = yield* makeTempDir;
+			const registry = yield* Registry.pipe(
+				Effect.provide(
+					Registry.layer({
+						dataDirectory: root,
+						logsDirectory: join(root, 'logs'),
+					}),
+				),
+			);
+			yield* registry.reserve({
+				...run,
+				services: serviceNames.map((name, index) => ({
+					name,
+					command: 'sleep 30',
+					cwd: '/workspace',
+					state: 'running' as const,
+					process: serviceProcess(100 * (index + 1)),
+				})),
+			});
+			const lives = new Map<string, LiveService>();
+			for (const [index, name] of serviceNames.entries())
+				lives.set(`run:${name}`, {
+					instanceId: `instance-${name}`,
+					children: [],
+					exit: undefined,
+					address: { runId: 'run', serviceName: name },
+					ownership: {
+						identity: serviceProcess(100 * (index + 1)),
+						terminate: Effect.succeed(undefined),
+					},
+					drained: yield* Deferred.make<void>(),
+					lease: undefined,
+					terminal: {} as never,
+				});
+			let current = initial;
+			let clock = 0;
+			const dispatcher = makeRequestDispatcher({
+				registry,
+				memorySample: makeMemorySampler(
+					() => Effect.sync(() => current),
+					() => (clock += 3000),
+				),
+				terminals: lives,
+				environments: new Map(),
+				sockets: new Map(),
+				output: {} as never,
+				serviceState: {} as never,
+				subscriptions: {} as never,
+				runStart: {} as never,
+				runStop: {} as never,
+				reply: () => Effect.void,
+				fail: () => Effect.void,
+			});
+			const report = (service: string, name: string, pid?: number) =>
+				dispatcher.processRequest(
+					{
+						version: 1 as const,
+						requestId: 'report',
+						method: 'reportService' as const,
+						params: {
+							runId: 'run',
+							service,
+							name,
+							instanceId: `instance-${service}`,
+							...(pid === undefined ? {} : { pid }),
+						},
+					},
+					undefined,
+				);
+			const get = dispatcher
+				.processRequest(
+					{
+						version: 1,
+						requestId: 'get',
+						method: 'getRun',
+						params: { runId: 'run' },
+					},
+					undefined,
+				)
+				.pipe(Effect.flatMap(decodeRunResponse));
+			return {
+				lives,
+				report,
+				get,
+				replaceTree: (next: typeof initial) => {
+					current = next;
+				},
+			};
+		});
+	const processTree = (...lines: ReadonlyArray<string>) =>
+		parseProcessTree(lines.join('\n'));
+
 	it.effect(
-		'stores the reported pid and attaches child and parent memory',
+		'attaches memory and pid only to a measured child and keeps pid-less reports',
 		() =>
 			runTest(
 				Effect.gen(function* () {
-					const root = yield* makeTempDir;
-					const registry = yield* Registry.pipe(
-						Effect.provide(
-							Registry.layer({
-								dataDirectory: root,
-								logsDirectory: join(root, 'logs'),
-							}),
-						),
+					const tree = processTree(
+						processLine(100, 1, 100, 1024),
+						processLine(101, 100, 100, 2048),
+						processLine(300, 100, 300, 4096),
+						processLine(301, 300, 301, 8192),
 					);
-					yield* registry.reserve(run);
-					const live: LiveService = {
-						instanceId: 'instance',
-						children: [],
-						exit: undefined,
-						address: { runId: 'run', serviceName: 'web' },
-						ownership: { identity, terminate: Effect.succeed(undefined) },
-						drained: yield* Deferred.make<void>(),
-						lease: undefined,
-						terminal: {} as never,
-					};
-					const dispatcher = makeRequestDispatcher({
-						registry,
-						memorySample: makeMemorySampler(() => Effect.succeed(hosted)),
-						terminals: new Map([['run:web', live]]),
-						environments: new Map(),
-						sockets: new Map(),
-						output: {} as never,
-						serviceState: {} as never,
-						subscriptions: {} as never,
-						runStart: {} as never,
-						runStop: {} as never,
-						reply: () => Effect.void,
-						fail: () => Effect.void,
-					});
-					const report = (name: string, pid?: number) =>
-						dispatcher.processRequest(
-							{
-								version: 1 as const,
-								requestId: 'report',
-								method: 'reportService' as const,
-								params: {
-									runId: 'run',
-									service: 'web',
-									name,
-									instanceId: 'instance',
-									...(pid === undefined ? {} : { pid }),
-								},
-							},
-							undefined,
-						);
-					yield* report('postgres', 300);
-					yield* report('in-process', 101);
-					yield* report('legacy');
-					expect(live.children).toEqual([
-						{ name: 'postgres', pid: 300 },
-						{ name: 'in-process', pid: 101 },
+					const harness = yield* setup(tree, ['web']);
+					yield* harness.report('web', 'postgres', 300);
+					yield* harness.report('web', 'in-process', 101);
+					yield* harness.report('web', 'gone', 777);
+					yield* harness.report('web', 'legacy');
+					const web = (yield* harness.get).services[0];
+					expect(web?.memoryBytes).toBe(3072 * KB);
+					expect(web?.children).toEqual([
+						{ name: 'postgres', pid: 300, memoryBytes: 12288 * KB },
+						{ name: 'in-process' },
+						{ name: 'gone' },
 						{ name: 'legacy' },
 					]);
-					const fetched = yield* dispatcher
-						.processRequest(
-							{
-								version: 1,
-								requestId: 'get',
-								method: 'getRun',
-								params: { runId: 'run' },
-							},
-							undefined,
-						)
-						.pipe(Effect.flatMap(decodeRunResponse));
-					const web = fetched.services[0];
-					expect(web?.memoryBytes).toBe(3072 * 1024);
-					expect(web?.children).toEqual([
-						{ name: 'postgres', pid: 300, memoryBytes: 12288 * 1024 },
+					// The stored report keeps every pid, and the pin lives on it.
+					expect(harness.lives.get('run:web')?.children).toEqual([
+						{ name: 'postgres', pid: 300, startedAt: tree[2]?.startedAt },
 						{ name: 'in-process', pid: 101 },
+						{ name: 'gone', pid: 777 },
 						{ name: 'legacy' },
 					]);
 				}),
 			),
 	);
-	it('leaves an unmeasurable child inside its parent', () => {
-		const unmeasured = hosted.map((process) =>
-			process.pid === 301 ? { ...process, memoryBytes: undefined } : process,
-		);
-		const footprint = serviceFootprint(unmeasured, identity, [300]);
-		expect(footprint.children.get(300)).toBeUndefined();
-		expect(footprint.memoryBytes).toBeUndefined();
-	});
+
+	it.effect(
+		'subtracts a host from the service that launched it, not only the reporter',
+		() =>
+			runTest(
+				Effect.gen(function* () {
+					// web 100 launched host 500; only api 200 reports it.
+					const tree = processTree(
+						processLine(100, 1, 100, 1024),
+						processLine(200, 1, 200, 2048),
+						processLine(500, 100, 500, 4096),
+					);
+					const harness = yield* setup(tree, ['web', 'api']);
+					yield* harness.report('api', 'postgres', 500);
+					const response = yield* harness.get;
+					expect(response.services[0]?.memoryBytes).toBe(1024 * KB);
+					expect(response.services[1]?.memoryBytes).toBe(2048 * KB);
+					expect(response.services[1]?.children).toEqual([
+						{ name: 'postgres', pid: 500, memoryBytes: 4096 * KB },
+					]);
+					expect(formatStatus([response], false).at(-1)).toContain('7.0 MB');
+				}),
+			),
+	);
+
+	it.effect('treats a reused pid as gone', () =>
+		runTest(
+			Effect.gen(function* () {
+				const original = processTree(
+					processLine(100, 1, 100, 1024),
+					processLine(300, 100, 300, 4096, 5),
+				);
+				const harness = yield* setup(original, ['web']);
+				yield* harness.report('web', 'postgres', 300);
+				expect((yield* harness.get).services[0]?.children).toEqual([
+					{ name: 'postgres', pid: 300, memoryBytes: 4096 * KB },
+				]);
+
+				// The host died and 300 now belongs to a non-leader of web's group.
+				harness.replaceTree(
+					processTree(
+						processLine(100, 1, 100, 1024),
+						processLine(300, 100, 100, 9999, 9),
+					),
+				);
+				const nonLeader = (yield* harness.get).services[0];
+				expect(nonLeader?.children).toEqual([{ name: 'postgres' }]);
+				expect(nonLeader?.memoryBytes).toBe((1024 + 9999) * KB);
+
+				// A new leader with a different start time is not the pinned process.
+				harness.replaceTree(
+					processTree(
+						processLine(100, 1, 100, 1024),
+						processLine(300, 100, 300, 9999, 9),
+					),
+				);
+				const newLeader = (yield* harness.get).services[0];
+				expect(newLeader?.children).toEqual([{ name: 'postgres' }]);
+				expect(newLeader?.memoryBytes).toBe((1024 + 9999) * KB);
+
+				// The same process is measured again.
+				harness.replaceTree(original);
+				expect((yield* harness.get).services[0]?.children).toEqual([
+					{ name: 'postgres', pid: 300, memoryBytes: 4096 * KB },
+				]);
+			}),
+		),
+	);
+
+	it.effect('sums nested hosts reported by one service without overlap', () =>
+		runTest(
+			Effect.gen(function* () {
+				const tree = processTree(
+					processLine(100, 1, 100, 1024),
+					processLine(300, 100, 300, 4096),
+					processLine(500, 300, 500, 8192),
+				);
+				const harness = yield* setup(tree, ['web']);
+				yield* harness.report('web', 'hatchet', 300);
+				yield* harness.report('web', 'postgres', 500);
+				const response = yield* harness.get;
+				expect(response.services[0]?.memoryBytes).toBe(1024 * KB);
+				expect(response.services[0]?.children).toEqual([
+					{ name: 'hatchet', pid: 300, memoryBytes: 4096 * KB },
+					{ name: 'postgres', pid: 500, memoryBytes: 8192 * KB },
+				]);
+				expect(formatStatus([response], false).at(-1)).toContain('13.0 MB');
+			}),
+		),
+	);
+
+	it.effect('clears a pid when a name is re-reported without one', () =>
+		runTest(
+			Effect.gen(function* () {
+				const tree = processTree(
+					processLine(100, 1, 100, 1024),
+					processLine(300, 100, 300, 4096),
+				);
+				const harness = yield* setup(tree, ['web']);
+				yield* harness.report('web', 'postgres', 300);
+				yield* harness.report('web', 'postgres');
+				const web = (yield* harness.get).services[0];
+				expect(web?.children).toEqual([{ name: 'postgres' }]);
+				expect(web?.memoryBytes).toBe(5120 * KB);
+			}),
+		),
+	);
 });
 
 describe('service memory', () => {

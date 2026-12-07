@@ -36,7 +36,7 @@ export type LiveProcessOwnership = {
 	readonly terminate: Effect.Effect<number | undefined, ProcessError>;
 };
 
-type TreeProcess = {
+export type TreeProcess = {
 	readonly pid: number;
 	readonly parentPid: number;
 	readonly processGroupId: number;
@@ -282,33 +282,71 @@ export const sumMemoryBytes = (
 export const serviceMemoryBytes = (
 	tree: ReadonlyArray<TreeProcess>,
 	identity: ProcessIdentity,
-) => sumMemoryBytes(tree, identityPids(tree, identity));
+	excluded: ReadonlySet<number> = new Set(),
+) =>
+	sumMemoryBytes(
+		tree,
+		new Set(
+			[...identityPids(tree, identity)].filter((pid) => !excluded.has(pid)),
+		),
+	);
 
 /**
- * Splits a service's memory from the children that run in their own process.
- * A child pid inside the service's own process group, or the service pid itself,
- * is an in-process child with no separate footprint, so it is ignored.
+ * A reported child pid counts as its own process only if it leads its own process
+ * group, which hosts do because they are spawned detached. This rejects a reused pid
+ * that now belongs to an ordinary process, and the service's own in-process pid.
  */
-export const serviceFootprint = (
+export const separateProcessLeader = (
 	tree: ReadonlyArray<TreeProcess>,
-	identity: ProcessIdentity,
-	childPids: ReadonlyArray<number | undefined>,
+	pid: number,
 ) => {
-	const own = new Set(identityPids(tree, identity));
-	const children = new Map<number, number | undefined>();
-	for (const pid of childPids) {
-		if (pid === undefined || pid === identity.pid || children.has(pid))
-			continue;
-		const entry = tree.find((process) => process.pid === pid);
-		if (entry === undefined) continue;
-		if (entry.processGroupId === identity.processGroupId) continue;
-		const pids = identityPids(tree, entry);
-		const memoryBytes = sumMemoryBytes(tree, pids);
-		children.set(pid, memoryBytes);
-		if (memoryBytes !== undefined)
-			for (const member of pids) own.delete(member);
+	const entry = tree.find((process) => process.pid === pid);
+	return entry !== undefined && entry.processGroupId === pid
+		? entry
+		: undefined;
+};
+
+export type SeparateProcess = {
+	readonly pids: ReadonlySet<number>;
+	readonly memoryBytes: number;
+};
+
+/**
+ * Measures each leader's own tree, with the trees of leaders nested inside it taken
+ * out, so the returned sets are disjoint and their memory can be summed. A leader
+ * whose memory cannot be read is dropped and its processes fall back to whoever
+ * contains them.
+ */
+export const measureSeparateProcesses = (
+	tree: ReadonlyArray<TreeProcess>,
+	leaders: ReadonlyArray<TreeProcess>,
+): ReadonlyMap<number, SeparateProcess> => {
+	let remaining = [
+		...new Map(leaders.map((leader) => [leader.pid, leader])).values(),
+	];
+	for (;;) {
+		const full = new Map(
+			remaining.map((leader) => [leader.pid, identityPids(tree, leader)]),
+		);
+		const measured = remaining.flatMap((leader) => {
+			const pids = new Set(full.get(leader.pid));
+			// The ancestry check keeps two trees that contain each other from cancelling out.
+			for (const [nestedPid, nested] of full)
+				if (
+					nestedPid !== leader.pid &&
+					pids.has(nestedPid) &&
+					!nested.has(leader.pid)
+				)
+					for (const member of nested) pids.delete(member);
+			const memoryBytes = sumMemoryBytes(tree, pids);
+			return memoryBytes === undefined
+				? []
+				: [[leader.pid, { pids, memoryBytes }] as const];
+		});
+		if (measured.length === remaining.length) return new Map(measured);
+		const kept = new Set(measured.map((entry) => entry[0]));
+		remaining = remaining.filter((leader) => kept.has(leader.pid));
 	}
-	return { memoryBytes: sumMemoryBytes(tree, own), children };
 };
 
 const sameTreeProcess = (left: TreeProcess, right: TreeProcess) =>
