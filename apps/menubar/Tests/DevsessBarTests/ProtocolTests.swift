@@ -36,6 +36,19 @@ struct ProtocolTests {
         #expect(Fixtures.busy[1].reportedServices.isEmpty)
     }
 
+    @Test func reportedServicesKeepMeasuredMemoryFromEitherDuplicate() {
+        let unmeasured = ReportedService(name: "hatchet", ports: ["http": 63294])
+        let measured = ReportedService(name: "hatchet", ports: ["http": 63294], memoryBytes: 1_048_576)
+        let services = [unmeasured, measured].enumerated().map { entry in
+            ServiceRecord(name: "parent-\(entry.offset)", command: "run", cwd: "/tmp",
+                state: .running, exitCode: nil, signal: nil, published: nil, children: [entry.element])
+        }
+        let run = RunRecord(runId: "memory", projectName: "test",
+            canonicalCwd: "/tmp", state: .running, services: services)
+        #expect(run.reportedServices.count == 1)
+        #expect(run.reportedServices.first?.child.memoryBytes == 1_048_576)
+    }
+
     @Test func decodeRealisticList() throws {
         let url = try #require(Bundle.module.url(forResource: "list-runs", withExtension: "json"))
         let runs = try JSONDecoder().decode([RunRecord].self, from: Data(contentsOf: url))

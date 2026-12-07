@@ -53,7 +53,7 @@ struct RunReportedService: Sendable, Identifiable {
         let ports: [String: Int]?
     }
 
-    let child: ReportedService
+    var child: ReportedService
     var state: ServiceState
     var id: ID { ID(name: child.name, ports: child.ports) }
 }
@@ -133,6 +133,9 @@ struct RunRecord: Decodable, Sendable, Identifiable {
                 let reported = RunReportedService(child: child, state: service.state)
                 if let index = result.firstIndex(where: { $0.id == reported.id }) {
                     if service.state == .running { result[index].state = .running }
+                    if result[index].child.memoryBytes == nil, child.memoryBytes != nil {
+                        result[index].child = child
+                    }
                 } else {
                     result.append(reported)
                 }

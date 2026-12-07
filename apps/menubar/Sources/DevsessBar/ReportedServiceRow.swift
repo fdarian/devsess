@@ -26,7 +26,7 @@ struct ReportedServiceRow: View {
                 Text(ports.keys.sorted().compactMap { ports[$0] }.map { ":\($0)" }.joined(separator: " "))
                     .monospacedDigit()
                     .lineLimit(1)
-                    .frame(width: memoryLabel != nil ? ServiceRowGeometry.columnWidth : nil, alignment: .trailing)
+                    .frame(minWidth: memoryLabel != nil ? ServiceRowGeometry.columnWidth : nil, alignment: .trailing)
             } else if memoryLabel != nil {
                 Color.clear.frame(width: ServiceRowGeometry.columnWidth)
             }
